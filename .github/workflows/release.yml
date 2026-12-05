@@ -1,0 +1,58 @@
+# Test on Windows, macOS and Linux on every push. A tag like v1.0.1 also builds
+# runforge.exe on Windows and attaches it to a GitHub release.
+name: test and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run pytest -q
+      - name: runforge init / where / starter work
+        shell: bash
+        run: |
+          mkdir -p smoke && cd smoke
+          uv run --project .. runforge init capy
+          uv run --project .. runforge where
+          uv run --project .. runforge starter
+          uv run --project .. runforge check
+
+  exe:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run python packaging/build_exe.py
+      - name: the exe starts, finds its settings and compiles hub code
+        shell: bash
+        run: |
+          mkdir -p smoke && cd smoke
+          ../dist/runforge.exe init capy
+          ../dist/runforge.exe where
+          ../dist/runforge.exe starter
+          ../dist/runforge.exe check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runforge-windows
+          path: dist/runforge.exe
+      - name: attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/runforge.exe
+          generate_release_notes: true

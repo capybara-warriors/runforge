@@ -1,0 +1,38 @@
+[project]
+name = "runforge"
+dynamic = ["version"]
+description = "Drive a Pybricks robot to a mission spot from the keyboard, and get the code to do it again."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Capybara Warriors (FLL)" }]
+requires-python = ">=3.11"
+dependencies = [
+    "pybricksdev>=2.3.2",
+    "rich>=13",
+    "pyperclip>=1.9",
+]
+keywords = ["pybricks", "fll", "first lego league", "spike prime", "robotics"]
+classifiers = [
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Environment :: Console",
+    "Topic :: Education",
+]
+
+[project.scripts]
+runforge = "runforge.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/capybara-warriors/runforge"
+
+[dependency-groups]
+dev = ["pytest>=8", "pyinstaller>=6.10"]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/runforge/__init__.py"
