@@ -255,11 +255,22 @@ def main_command(args):
         except (OSError, ConfigError) as e:
             print("Problem in {}:\n  {}".format(path, e))
             return 1
-        from mpy_cross_v6 import mpy_cross_compile  # what pybricksdev runs before every upload
-        proc, mpy = mpy_cross_compile("setup.py", setup_code(cfg))
-        if not mpy:
-            print("The robot setup didn't compile for the hub:\n" + proc.stderr.decode(errors="replace"))
-            return 1
+        # The same compile pybricksdev does before every upload, helpers and all (it runs
+        # mpy-cross, then this program again as `-m mpy_tool`: see __main__.py).
+        import asyncio
+        import subprocess
+        import tempfile
+        from pybricksdev.compile import compile_multi_file
+        with tempfile.TemporaryDirectory() as tmp:
+            script = os.path.join(tmp, "setup_check.py")
+            with open(script, "w", encoding="utf-8") as f:
+                f.write(setup_code(cfg))
+            try:
+                asyncio.run(compile_multi_file(script, (6, 1)))
+            except subprocess.CalledProcessError as e:
+                print("The robot setup didn't compile for the hub ({}):\n{}".format(
+                    e, (e.stderr or b"").decode(errors="replace")))
+                return 1
         print("{} is fine: hub {!r}, and the hub code compiles.".format(path, cfg["hub"]))
         return 0
     if args.command == "starter":

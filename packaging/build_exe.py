@@ -19,6 +19,9 @@ PyInstaller.__main__.run([
     "--collect-submodules", "bleak",  # the Bluetooth backend for this OS
     "--collect-submodules", "winrt",  # Windows Bluetooth (no-op elsewhere)
     "--collect-submodules", "rich",   # rich's unicode width tables
-    "--collect-submodules", "pybricksdev",
+    "--collect-submodules", "pybricksdev",  # incl. _vendored.mpy_tool, run via `runforge.exe -m`
     "--collect-submodules", "runforge",
+    # pybricksdev's _vendored folder has no __init__.py, so the scan above skips it:
+    "--hidden-import", "pybricksdev._vendored.mpy_tool_v6_3",
+    "--hidden-import", "pybricksdev._vendored.makeqstrdata",
 ])
