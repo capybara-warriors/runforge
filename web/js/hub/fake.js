@@ -153,7 +153,7 @@ export class FakeHub extends HubBase {
     let battery = 7850;
 
     this._say(program, "CALIBRATING");
-    if (!(await this._pause(program, 150))) return;
+    if (!(await this._pause(program, 1200))) return;
     this._say(program, "BAT 7900");
     this._say(program, "JOG READY");
 
@@ -204,7 +204,7 @@ export class FakeHub extends HubBase {
   // over each move, longer for bigger moves.
   async _testRun(program, source) {
     this._say(program, "CALIBRATING");
-    if (!(await this._pause(program, 150))) return;
+    if (!(await this._pause(program, 1200))) return;
     this._say(program, "BAT 7900");
     this._say(program, "DRIVING");
     const lines = source.split("\n");

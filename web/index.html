@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RunForge</title>
+  <meta name="description" content="Drive your Pybricks robot with the arrow keys; RunForge writes the code to drive there again.">
+  <meta name="theme-color" content="#1B2A4A">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/ui/main.js"></script>
+</head>
+<body>
+  <div id="app" class="app">
+    <header id="top" class="top">
+      <div id="brand" class="brand"></div>
+      <div id="top-actions" class="top-actions"></div>
+    </header>
+    <section id="banner" class="banner" aria-label="What the robot is doing"></section>
+    <main id="drive" class="drive">
+      <section class="map-area" aria-label="Map">
+        <div id="map" class="map"></div>
+        <div id="attempts" class="attempts" aria-label="Attempts"></div>
+        <div id="readout" class="readout" aria-live="off"></div>
+      </section>
+      <section class="side" aria-label="Controls and code">
+        <div id="controls" class="controls"></div>
+        <div id="code" class="code-panel"></div>
+      </section>
+    </main>
+    <aside id="hub-messages" class="hub-messages" hidden aria-live="polite"></aside>
+  </div>
+  <section id="onboarding" class="onboarding" hidden aria-label="Set up your robot"></section>
+  <noscript><p class="noscript">RunForge needs JavaScript. Open it in Chrome or Edge.</p></noscript>
+</body>
+</html>

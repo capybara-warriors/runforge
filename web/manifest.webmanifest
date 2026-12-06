@@ -1,0 +1,13 @@
+{
+  "name": "RunForge",
+  "short_name": "RunForge",
+  "description": "Drive your Pybricks robot with the arrow keys; RunForge writes the code to drive there again.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1B2A4A",
+  "theme_color": "#1B2A4A",
+  "icons": [
+    { "src": "img/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

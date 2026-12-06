@@ -10,7 +10,7 @@ It was built for the Capybara Warriors' FIRST LEGO League season, and they're sh
 
 You need a hub running **Pybricks firmware 3.3 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
 
-1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. RunForge wiggles each motor and asks what moved ("did the left wheel roll forward?"), so there are no ports to look up. An optional calibration drive measures your wheels. The setup is saved in the browser; **Export** it from the settings to share one file with the rest of the team.
+1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. RunForge wiggles each motor and asks what moved (the left wheel, rolling forward?), so there are no ports to look up. An optional calibration drive measures your wheels. The setup is saved in the browser; **Export** it from the settings to share one file with the rest of the team.
 2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it; pick how far each press goes with the step buttons (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
 3. **Done.** Press Enter. RunForge shows the code for what you drove: a few `straight()` and `turn()` lines.
 4. **Run it again.** Put the robot back on the launch spot and press Enter. It drives the code, so you can see whether it lands in the same place.

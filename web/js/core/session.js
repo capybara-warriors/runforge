@@ -328,13 +328,13 @@ export class Session {
     }
     if (code === "compile") {
       for (const line of e.lines && e.lines.length ? e.lines : [e.message]) this._error(line);
-      this._say("READY", "That program has a mistake in it, so it wasn't sent. The details are in the errors.");
+      this._say("STOPPED", "That program has a mistake in it, so it wasn't sent. The details are in the errors.");
     } else if (code === "too-big") {
       this._error(e.message);
-      this._say("READY", "That program is too big for the hub, so it wasn't sent.");
+      this._say("STOPPED", "That program is too big for the hub, so it wasn't sent.");
     } else {
       this._error(e && e.message ? e.message : String(e));
-      this._say("READY", "Something went wrong talking to the hub: see the errors.");
+      this._say("STOPPED", "Something went wrong talking to the hub: see the errors.");
     }
     this._mode = "idle";
     this.state.phase = this._connected() ? "ready" : "lost";
