@@ -1,18 +1,53 @@
 # RunForge
 
-**Drive it · mark it · forge the code.** RunForge is a full-screen keyboard app for [Pybricks](https://pybricks.com) robots (SPIKE Prime and other Pybricks hubs). You drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, both step by step and as smooth arcs through the spots you marked. Then it re-runs that code so you can test whether it repeats.
+**Drive it · mark it · forge the code.** RunForge is a keyboard tool for [Pybricks](https://pybricks.com) robots (SPIKE Prime and Robot Inventor hubs). You drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, then re-runs that code so you can test whether it repeats.
 
-It was built for the Capybara Warriors' FIRST LEGO League season, and they're sharing it with other teams. The code is AI-written (Claude), and the coaches provide it the way they'd provide a laptop. What a team owns is how it uses the tool: which spots it marks, which attempts it compares, and which run it keeps because it repeats.
+It was built for the Capybara Warriors' FIRST LEGO League season, and they're sharing it with other teams. The code is AI-written (Claude), and the coaches provide it the way they'd provide a laptop. What a team owns is how it uses the tool: where it drives, which attempts it compares, and which run it keeps because it repeats.
 
-## What you need
+## Use it in your browser
+
+**Open [capybara-warriors.github.io/runforge](https://capybara-warriors.github.io/runforge/) in Chrome or Edge.** There is nothing to install and no account: it works on Windows, Mac, Chromebooks and Linux, the same way [Pybricks Code](https://code.pybricks.com) does, and it keeps working offline once it has loaded.
+
+You need a hub running **Pybricks firmware 3.3 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
+
+1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. RunForge wiggles each motor and asks what moved ("did the left wheel roll forward?"), so there are no ports to look up. An optional calibration drive measures your wheels. The setup is saved in the browser; **Export** it from the settings to share one file with the rest of the team.
+2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it; pick how far each press goes with the step buttons (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
+3. **Done.** Press Enter. RunForge shows the code for what you drove: a few `straight()` and `turn()` lines.
+4. **Run it again.** Put the robot back on the launch spot and press Enter. It drives the code, so you can see whether it lands in the same place.
+5. **Copy it.** Three ways, depending on what your team already has:
+   - **Just the moves**, to paste into a program you already have. The settings say what your program calls the robot and its motors.
+   - **A complete program** that runs as pasted into Pybricks Code.
+   - **A starter kit**: `bot.py`, `main.py` (a menu of runs on the hub's buttons) and `run_A.py`, for a team starting from nothing.
+
+| Keys | What they do |
+|---|---|
+| ← ↑ → ↓ | drive (up/down = straight, left/right = turn) |
+| `[` `]` or `1`–`5` | step size |
+| `u` | undo the last move |
+| `#` | add a note to the code |
+| `m` | motor keys and back: ← → pick an attachment motor, ↑ ↓ turn it one step |
+| Enter | done · run it again |
+| `n` | new attempt |
+| `c` | copy the code |
+| `x` | stop |
+
+**Try it without a robot:** press "Try it without a robot" on the first screen, or open [capybara-warriors.github.io/runforge/?demo](https://capybara-warriors.github.io/runforge/?demo).
+
+**Smooth arcs** are off to begin with, because most runs are straights and turns. Turn them on in the settings and you can mark must-hit spots (`p`) and get a second version of the code that swoops through them with `arc()`.
+
+The rest of this page is about the older terminal app, which does the same job from a terminal window. It is still here for teams that prefer it.
+
+## The terminal app
+
+### What you need
 
 - A hub running **Pybricks firmware 3.3 or newer** (flash it at [code.pybricks.com](https://code.pybricks.com)), with a Bluetooth name you know.
 - A laptop with Bluetooth: **Windows 10/11**, macOS or Linux. Chromebooks can't run it.
 - On Windows, use **Windows Terminal** (the default on Windows 11). The old console can't draw the map.
 
-## Install
+### Install
 
-### Windows: no install
+#### Windows: no install
 
 1. Download `runforge.exe` from the [latest release](https://github.com/capybara-warriors/runforge/releases/latest).
 2. Put it in a folder of its own, for example `Documents\RunForge`.
@@ -20,7 +55,7 @@ It was built for the Capybara Warriors' FIRST LEGO League season, and they're sh
 
 Windows SmartScreen may warn about an unknown app, because the file isn't signed. Click **More info → Run anyway**.
 
-### Any computer, with uv
+#### Any computer, with uv
 
 [uv](https://docs.astral.sh/uv/) installs Python and everything else for you:
 
@@ -31,7 +66,7 @@ uvx --from git+https://github.com/capybara-warriors/runforge runforge
 
 To install it as a plain `runforge` command, run `uv tool install git+https://github.com/capybara-warriors/runforge`.
 
-## Set up your robot: `robot.toml`
+### Set up your robot: `robot.toml`
 
 `runforge init` writes this file in the current folder. RunForge looks for `./robot.toml` first, then in your user settings folder (`%APPDATA%\RunForge` on Windows, `~/.config/runforge` elsewhere). Run `runforge where` to see which file it's using, and `runforge check` to test it.
 
@@ -63,7 +98,7 @@ set_gears = "set_gears"
 
 **Make the code paste into your program.** `runforge starter` prints a program header for your robot. It sets up the same `robot`, the two arm motors under your `[code]` names, and a `set_gears()` function. Paste it at the top of your mission program, and RunForge's copied code runs as is. If your program already has its own names (`bot.front_left_attach`, say), put those in `[code]` instead.
 
-## Using it
+### Using it
 
 Run `runforge` (or double-click `runforge.exe`) with the hub on and blinking blue, and the robot on its launch spot. It connects, waits for the gyro (the hub light goes red, then green), and goes straight into driving.
 
@@ -96,14 +131,19 @@ Saved attachments (a name and their gears) go in `attachments.json` next to `rob
 - **Two kinds of code.** *Step code* merges the moves into a few `straight()` / `turn(..., absolute=True)` lines. *Arc code* drives a straight where you drove a line and an `arc()` where you swerved, through every marked spot. It backs up where you backed up and stops wherever an arm moved.
 - **Whole numbers.** Pybricks truncates decimal arguments to `straight()`, `turn()` and `arc()`, so every number is rounded, and each leg starts from where the rounded previous leg really ends.
 
-`src/runforge/path_math.py` has the maths, and `src/runforge/app.py` has the app.
+`src/runforge/path_math.py` has the maths, and `src/runforge/app.py` has the terminal app. The web app is in `web/`; `web/DESIGN.md` says how it is put together.
 
 ## Developing
 
 ```
-uv run runforge --replay     # run from a checkout
-uv run pytest                # tests
+uv run runforge --replay     # the terminal app, from a checkout, with a pretend hub
+uv run pytest                # its tests
+
+python3 -m http.server -d web 8000        # the web app: open http://localhost:8000/?demo
+node --test "tests/web/*.test.mjs"        # its tests (Node 22 or newer)
 ```
+
+The web app has no build step: `web/` is served as it is. Pushing to `main` publishes it to GitHub Pages.
 
 Pushing a tag like `v1.0.1` makes GitHub Actions build `runforge.exe` on Windows and attach it to a release.
 

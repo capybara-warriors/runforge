@@ -1,0 +1,48 @@
+# The web app: test it, then publish web/ to GitHub Pages
+# (https://capybara-warriors.github.io/runforge/). web/ has no build step, so the
+# folder is uploaded exactly as it is in the repo.
+name: web app
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "tests/web/**", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["web/**", "tests/web/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test "tests/web/*.test.mjs"
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deploy
+        uses: actions/deploy-pages@v4
