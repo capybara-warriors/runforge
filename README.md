@@ -38,7 +38,7 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
 | `x` | stop the robot now |
 | `r` | back to the start |
 | `b` | breakpoint on the picked line |
-| `n` | start over with empty code |
+| `n` | clear the run (empties the code) |
 | `c` | copy the code |
 
 The code is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()` and `wait()` lines, and notes. The app comes in dark and light (it follows your computer; the settings can fix one).
