@@ -871,19 +871,18 @@ describe("changing the code", () => {
     assert.deepEqual(code(session), THREE);
   });
 
-  test("the arc view: made from the step code, runs and steps, nothing can change it; switching only at the start", async () => {
+  test("the arc view: made from the step code, runs and steps, nothing can change it; switching away from the start goes back to it", async () => {
     const { hub, session } = await ready({ config: { arcs: true } });
     await press(session, "forward", "forward", "right", "forward");
     session.mark("gate");
     const steps = code(session);
     const { moves, end } = movesFromLines(steps);
     assert.deepEqual(session.code("arc", INTERNAL_NAMES), arcCode(mergeMotors(moves), end, INTERNAL_NAMES));
-    assert.equal(session.setKind("arc"), false, "not in the middle");
-    assert.match(session.state.message, /Go back to the start/);
-    await session.restart();
+    // After driving (the cursor is at the end): switching goes back to the start by itself.
+    assert.equal(session.setKind("arc"), true, "after driving");
     await until(session, atStart);
-    assert.equal(session.setKind("arc"), true);
     assert.equal(session.state.kind, "arc");
+    assert.match(session.state.message, /Now running as smooth arcs\. Put the robot on the launch spot/);
     assert.deepEqual(session.code(), session.code("arc"));
     assert.deepEqual(session.numbers(0), []);
     assert.equal(session.setNumber(0, 0, "5").ok, false);

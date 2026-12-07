@@ -318,6 +318,7 @@ export class CodePanel {
     this.stopBtn.classList.toggle("armed", Boolean(view.canStop));
     this.stopBtn.title = view.canStop ? "Stop the robot now (x)" : "Stop the robot now (x): nothing is moving";
     this.restartBtn.disabled = !view.canRestart;
+    show(this.restartBtn, Boolean(view.canRestart)); // only there when it can do something: part-way through a run
     this.copyBtn.disabled = !view.canCopy;
     this.clearBtn.disabled = !view.canClear;
     setText(this.status, view.status || "");

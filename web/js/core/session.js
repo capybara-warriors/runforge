@@ -190,9 +190,17 @@ export class Session {
     const k = kind === "arc" && this.config.arcs ? "arc" : "steps";
     if (k === this._kind()) return true;
     const dbg = this.state.debug;
-    if (this._loading || (dbg && !(dbg.status === "paused" && dbg.cursor === 0))) {
-      this._say(null, "Go back to the start (r) to switch between step code and arcs.");
+    if (this._loading || (dbg && dbg.status !== "paused")) {
+      this._say(null, "Wait until the robot stops, then switch.");
       return false;
+    }
+    if (dbg && dbg.cursor !== 0) {
+      // Away from the start (part-way, or at the end after driving): the other kind runs
+      // from the launch spot, so switching goes back to the start by itself.
+      this._settleJogged();
+      this._kindWanted = k;
+      this._end("restart");
+      return true;
     }
     this._settleJogged();
     this.state.kind = k;
@@ -543,6 +551,14 @@ export class Session {
     this._dbg = null;
     this.state.jog.moves = [];
     this.state.phase = this._connected() ? "ready" : this.state.phase;
+    const switched = this._kindWanted && why === "restart" ? this._kindWanted : null;
+    this._kindWanted = null;
+    if (switched) {
+      this.state.kind = switched;
+      this._saveKind();
+      this._say("READY", `Now running as ${switched === "arc" ? "smooth arcs" : "steps"}. Put the robot on the launch spot, then press Enter.`);
+      return;
+    }
     this._say(why === "restart" || why === "startover" ? "READY" : "STOPPED", this._startMessage(why));
   }
 

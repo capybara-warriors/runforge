@@ -320,7 +320,7 @@ try {
   const lit = await page.$$eval(".code-panel .tool.primary:not(:disabled)", (els) => els.map((e) => e.dataset.action));
   assert.deepEqual(lit, ["run"], "exactly one primary button at the end: Run");
   assert.match(await page.textContent("[data-action=run]"), /Run again[\s\S]*from the launch spot/);
-  assert.ok(await page.isDisabled("[data-action=restart]"), "Back to start is not lit at the end");
+  assert.ok(await page.isHidden("[data-action=restart]"), "Back to start is not on screen at the end");
   assert.ok(await page.$("[data-action=step].quiet:not(:disabled)"), "Step is still there, but quiet");
   assert.match(await page.textContent(".banner-message"), /launch spot/, "the banner says to put the robot back first");
   assert.match(await page.textContent(".cl.end"), /added here/, "the end row says the arrow keys add moves there");
@@ -479,7 +479,8 @@ try {
   // ------------------------------------------------------------ Back to start resets the map
   await page.keyboard.press("r");
   await atStart();
-  await page.waitForSelector("[data-action=restart]:disabled");
+  await page.waitForSelector("[data-action=restart]:disabled", { state: "attached" });
+  assert.ok(await page.isHidden("[data-action=restart]"), "Back to start is only on screen part-way through a run");
   await readoutSays(AT_START);
   assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 0, "no line is ticked");
   assert.ok(await page.isVisible(".cl[data-line='0'].cursor"), "the cursor is on line 1");

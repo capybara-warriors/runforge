@@ -302,7 +302,7 @@ const actions = {
   },
   setTab(kind) {
     if (!session.config.arcs) return;
-    session.setKind(kind === "arc" ? "arc" : "steps"); // away from the start it says "go back to the start (r)"
+    session.setKind(kind === "arc" ? "arc" : "steps"); // away from the start it goes back to the start by itself
     render();
   },
   // the code panel's lines
