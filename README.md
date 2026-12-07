@@ -20,7 +20,7 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
    - At a pause, the arrow keys nudge the robot, and what you nudge is written into the code right there. If the robot stopped 20 mm short, tap forward twice and `straight(200)` becomes `straight(220)`. Then Run or Step carries on with the rest.
    - Click a **number** in the code to change it: type a new one, or press up and down to change it by the step size.
    - Delete a line you don't want, or add a note (`#`).
-   - **Back to start** (`r`) ends the run, so you can put the robot on the launch spot and try the fixed code from the top. **Start over** (`n`) empties the code.
+   - Paused part-way through, **Back to start** (`r`) ends the run, so you can put the robot on the launch spot and try the fixed code from the top. **Clear run** (`n`) empties the code.
 5. **Copy it.** Three ways, depending on what your team already has:
    - **Just the moves**, to paste into a program you already have. The settings say what your program calls the robot and its motors.
    - **A complete program** that runs as pasted into Pybricks Code.
@@ -55,7 +55,7 @@ The rest of this page is about the older terminal app, which does the same job f
 
 ### What you need
 
-- A hub running **Pybricks firmware 3.3 or newer** (flash it at [code.pybricks.com](https://code.pybricks.com)), with a Bluetooth name you know.
+- A hub running **Pybricks firmware 4.0 or newer** (the code uses absolute turns, which arrived in 4.0; flash it at [code.pybricks.com](https://code.pybricks.com)), with a Bluetooth name you know.
 - A laptop with Bluetooth: **Windows 10/11**, macOS or Linux. Chromebooks can't run it.
 - On Windows, use **Windows Terminal** (the default on Windows 11). The old console can't draw the map.
 
