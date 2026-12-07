@@ -4,6 +4,17 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   PROGRAM_KEY,
+  PROGRESS_KEY,
+  GEAR_SIZES,
+  clearProgress,
+  exportFileName,
+  gearsFromPairs,
+  loadProgress,
+  pairsFromGears,
+  ratioWords,
+  robotName,
+  saveProgress,
+  summary,
   ConfigError,
   DEFAULTS,
   SETUP_KEY,
@@ -192,4 +203,91 @@ test("calibration maths", () => {
     assert.throws(() => calibratedAxle(112, 1440, typeof real === "number" ? 1440 * real : real), ConfigError);
   }
   assert.equal(calibratedAxle(112, 1440, 1440 * 0.5), 224); // the edge is still accepted
+});
+
+// ---------------------------------------------------------------- round 4: the robot setup screen
+
+test("robot name, hub name and what was measured are part of the setup", () => {
+  const d = defaults();
+  assert.deepEqual([d.robotName, d.hubName, d.measured], ["", "", { motors: false, wheel: false, axle: false }]);
+  const cfg = normalize({ ...d, robotName: "  Chompy  ", hubName: "Pybricks Hub", measured: { motors: true, wheel: true, axle: "yes" } });
+  assert.equal(cfg.robotName, "Chompy");
+  assert.equal(cfg.hubName, "Pybricks Hub");
+  assert.deepEqual(cfg.measured, { motors: true, wheel: true, axle: false });
+  assert.equal(validate(cfg).ok, true);
+  assert.equal(importText(exportText(cfg)).robotName, "Chompy");
+});
+
+test("a setup from before 'measured' was kept: the motors were set up, a size that isn't the starting one was measured", () => {
+  const old = defaults();
+  delete old.measured;
+  old.drive.wheelDiameter = 55.1;
+  assert.deepEqual(normalize(old).measured, { motors: true, wheel: true, axle: false });
+  assert.deepEqual(normalize({}).measured, { motors: false, wheel: false, axle: false });
+});
+
+test("robotName() and exportFileName()", () => {
+  assert.equal(robotName({ robotName: "Chompy", hubName: "Hub 1" }), "Chompy");
+  assert.equal(robotName({ robotName: "", hubName: "Hub 1" }), "Hub 1");
+  assert.equal(robotName(defaults()), "My robot");
+  assert.equal(exportFileName({ robotName: "Chompy 2!" }), "runforge-setup-chompy-2.json");
+  assert.equal(exportFileName({ robotName: "" }), "runforge-setup.json");
+  assert.equal(exportFileName({ robotName: "!!!" }), "runforge-setup.json");
+});
+
+test("setup progress: saved, read back, cleared; damage reads as none", () => {
+  const storage = { d: {}, getItem(k) { return this.d[k] ?? null; }, setItem(k, v) { this.d[k] = v; }, removeItem(k) { delete this.d[k]; } };
+  assert.equal(loadProgress(storage), null);
+  saveProgress(storage, "wheel", { ...defaults(), robotName: "Chompy" });
+  const back = loadProgress(storage);
+  assert.equal(back.step, "wheel");
+  assert.equal(back.draft.robotName, "Chompy");
+  assert.equal(back.draft.drive.wheelDiameter, 56, "the draft comes back as a whole setup");
+  storage.setItem(PROGRESS_KEY, "{oops");
+  assert.equal(loadProgress(storage), null);
+  storage.setItem(PROGRESS_KEY, '{"step":3,"draft":{}}');
+  assert.equal(loadProgress(storage), null);
+  saveProgress(storage, "name", defaults());
+  clearProgress(storage);
+  assert.equal(loadProgress(storage), null);
+});
+
+test("gears: picked pairs become set_gears() gears and back, and the ratio in words", () => {
+  assert.ok(GEAR_SIZES.includes(12) && GEAR_SIZES.includes(36));
+  assert.deepEqual(gearsFromPairs([[12, 36]]), [12, 36]);
+  assert.deepEqual(gearsFromPairs([["12", "28"], [12, 20]]), [[12, 28], [12, 20]]);
+  assert.deepEqual(pairsFromGears([12, 36]), [[12, 36]]);
+  assert.deepEqual(pairsFromGears([12, 20, 36]), [[12, 36]], "gears in between just pass it on");
+  assert.deepEqual(pairsFromGears([[12, 28], [12, 20]]), [[12, 28], [12, 20]]);
+  assert.equal(ratioWords([12, 36]), "the arm turns 3 times slower than the motor, and 3 times stronger");
+  assert.equal(ratioWords([36, 12]), "the arm turns 3 times faster than the motor, and 3 times weaker");
+  assert.equal(ratioWords([[12, 28], [12, 20]]), "the arm turns 3.9 times slower than the motor, and 3.9 times stronger");
+  assert.equal(ratioWords([24, 24]), "the arm turns as fast as the motor");
+});
+
+test("summary: every part in plain words, with a flag on what hasn't been checked or measured", () => {
+  const fresh = summary(defaults());
+  assert.deepEqual(fresh.map((r) => r.id), ["name", "hub", "motors", "motors", "motors", "motors", "wheel", "axle", "attachments"]);
+  assert.equal(fresh[0].flagged, "no name yet");
+  assert.equal(fresh[2].value, "port A, turning counterclockwise to drive forward");
+  assert.ok(fresh.filter((r) => r.id === "motors").every((r) => r.flagged === "not checked yet"));
+  assert.match(fresh.find((r) => r.id === "wheel").flagged, /^not measured yet/);
+  assert.equal(fresh.at(-1).value, "none saved");
+
+  const cfg = normalize({
+    ...defaults(),
+    robotName: "Chompy",
+    hubName: "Pybricks Hub",
+    team: "Capybara Warriors",
+    attachments: { left: null, right: { port: "C", direction: "clockwise" } },
+    measured: { motors: true, wheel: true, axle: true },
+    savedAttachments: [{ name: "lift arm", gears: [12, 36] }],
+  });
+  const rows = summary(cfg);
+  assert.ok(rows.every((r) => r.flagged === ""));
+  assert.equal(rows[0].value, "Chompy (team Capybara Warriors)");
+  assert.equal(rows[1].value, "Pybricks Hub");
+  assert.equal(rows.find((r) => r.label === "Left attachment motor").value, "none");
+  assert.equal(rows.find((r) => r.label === "Right attachment motor").value, "port C, turning clockwise to go up");
+  assert.deepEqual(rows.at(-1), { id: "attachments", name: "lift arm", label: "Attachment: lift arm", value: "gears 12 to 36: the arm turns 3 times slower than the motor, and 3 times stronger", flagged: "" });
 });

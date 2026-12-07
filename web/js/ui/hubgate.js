@@ -14,6 +14,10 @@ export class HubGate {
     this.hub = hub;
     this.closed = false;
     this.lastConnectError = null; // the last connect() failure, with the hub's own message
+    // Called with the hub's name once it is connected, before the Session sends its
+    // program: main.js asks there whether a hub with a new name is the same robot. It
+    // may throw a HubError to stop the connect.
+    this.check = null;
   }
 
   get isFake() {
@@ -38,7 +42,9 @@ export class HubGate {
   async connect() {
     this.lastConnectError = null;
     try {
-      return await this.hub.connect();
+      const result = await this.hub.connect();
+      if (this.check) await this.check(this.hub.name);
+      return result;
     } catch (e) {
       this.lastConnectError = e;
       throw e;

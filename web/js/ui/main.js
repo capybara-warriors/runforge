@@ -11,12 +11,13 @@ import { INTERNAL_NAMES, simulate } from "../core/codegen.js";
 import * as configStore from "../core/config.js";
 import { STEPS, Session } from "../core/session.js";
 import { WebBluetoothHub } from "../hub/ble.js";
+import { HubError } from "../hub/errors.js";
 import { FakeHub } from "../hub/fake.js";
 import { Banner } from "./banner.js";
 import { CodePanel } from "./codepanel.js";
 import { Controls } from "./controls.js";
 import { openCopy } from "./copy.js";
-import { anyDialogOpen, ask, confirmBox, toast } from "./dialogs.js";
+import { anyDialogOpen, ask, confirmBox, openDialog, toast } from "./dialogs.js";
 import { $, fill, h, icon, pickFile, setText, show } from "./dom.js";
 import { HubGate } from "./hubgate.js";
 import { installKeys } from "./keys.js";
@@ -90,27 +91,38 @@ const banner = new Banner($("#banner"), { onConnect: () => connect(), onReconnec
 const map = new MapView($("#map"));
 const readout = $("#readout");
 const messages = $("#hub-messages");
+const hasSetup = () => !DEMO && Boolean(storage.getItem(configStore.SETUP_KEY));
 const onboarding = new Onboarding($("#onboarding"), {
   gate,
   hub,
   session,
+  storage,
   config: () => session.config,
+  hasSetup,
+  save: (cfg) => saveConfig(cfg),
   finish: (cfg) => finishSetup(cfg),
   cancel: () => render(),
   demo: () => (location.href = "?demo"),
   importFile: () => importSetup(true),
+  differentRobot: () => differentRobot(),
 });
 
+// The header: the team's pixel art, RUNFORGE, the team name small, and the robot's name.
 function drawBrand() {
-  const team = session.config.team || "My Team";
+  const cfg = session.config;
+  const team = cfg.team && cfg.team !== "My Team" ? cfg.team : "";
+  const name = configStore.robotName(cfg);
   fill(
     brand,
     pixelCanvas(spritePixels(), 2, "The Capybara Warrior"),
-    h("div", { class: "brand-words" }, pixelCanvas(titlePixels("RUNFORGE"), 3, "RunForge"), pixelCanvas(miniPixels(team), 2, team)),
+    h("div", { class: "brand-words" }, pixelCanvas(titlePixels("RUNFORGE"), 3, "RunForge"), team && pixelCanvas(miniPixels(team), 2, team)),
+    h("div", { class: "brand-robot", "data-value": "robot-name", title: "The robot" }, name),
   );
   brand.dataset.team = team;
+  brand.dataset.robot = name;
 }
 
+const setupBtn = h("button", { type: "button", class: "btn small top-btn", "data-action": "robot-setup", title: "The robot's name, motors, sizes and attachments", onclick: () => robotSetup() }, icon("robot", 20), "Robot setup");
 const settingsBtn = h("button", { type: "button", class: "icon-button", "data-action": "settings", "aria-label": "Settings", title: "Settings", onclick: () => settings() }, icon("gear", 26));
 const menuBtn = h("button", { type: "button", class: "icon-button", "data-action": "menu", "aria-label": "More", "aria-haspopup": "true", "aria-expanded": "false", title: "More", onclick: () => toggleMenu() }, icon("menu", 26));
 const menu = h(
@@ -135,6 +147,7 @@ menu.addEventListener("keydown", (e) => {
 });
 $("#top-actions").append(
   FAKE ? h("span", { class: "badge", title: "No real robot: a pretend one stands in" }, icon("robot", 18), DEMO ? "Demo · pretend robot" : "Pretend robot") : "",
+  setupBtn,
   settingsBtn,
   h("div", { class: "menu-wrap" }, menuBtn, menu),
 );
@@ -290,6 +303,76 @@ function saveConfig(cfg) {
 
 session.on("config", (cfg) => saveConfig(cfg));
 
+// Before the program goes to a hub: is it the robot this setup is for? A hub with a
+// different Bluetooth name asks first. The pretend robot in ?demo never asks.
+gate.check = async (name) => {
+  if (DEMO || onboarding.open || !hasSetup()) return;
+  const saved = session.config.hubName;
+  if (!saved) {
+    if (name) saveConfig({ ...session.config, hubName: name }); // an older setup: learn the name
+    return;
+  }
+  if (!name || name === saved) return;
+  const answer = await whichRobot(saved, name);
+  if (answer === "same") {
+    saveConfig({ ...session.config, hubName: name });
+    toast(`${configStore.robotName(session.config)} now connects as ${name}.`, "ok");
+    return;
+  }
+  if (answer === "new") {
+    setTimeout(() => onboarding.setUpThisOne(), 0);
+    throw new HubError("cancelled", `Set up ${name} first.`);
+  }
+  try {
+    await hub.disconnect();
+  } catch {
+    // gone already
+  }
+  throw new HubError("cancelled", "Connect again, then say which robot this is.");
+};
+
+// "Same robot, renamed" | "Set up this one" | null (closed).
+function whichRobot(saved, name) {
+  const robot = configStore.robotName(session.config);
+  const d = openDialog({
+    title: "A different hub",
+    className: "small which-robot",
+    content: [
+      h("p", { class: "lead" }, "You picked ", h("strong", {}, name), `. ${robot} was set up on `, h("strong", {}, saved), "."),
+      h("p", { class: "hint" }, "Renamed the hub, or swapped it? Then it's the same robot. A whole other robot needs its own setup."),
+      h(
+        "div",
+        { class: "dialog-actions" },
+        h("button", { type: "button", class: "btn", "data-action": "hub-new-robot", onclick: () => d.close("new") }, "Set up this one"),
+        h("button", { type: "button", class: "btn primary", "data-action": "hub-same-robot", onclick: () => d.close("same") }, `Same robot, renamed`),
+      ),
+    ],
+  });
+  d.dialog.querySelector("[data-action=hub-same-robot]").focus();
+  return d.closed.then((v) => v || null);
+}
+
+function robotSetup(errors = []) {
+  toggleMenu(false);
+  onboarding.openSetup({ errors });
+}
+
+// Forget this robot (asked first, on the Robot setup screen): the setup and any
+// half-done setup go; the code stays.
+async function differentRobot() {
+  try {
+    storage.removeItem(configStore.SETUP_KEY);
+    configStore.clearProgress(storage);
+  } catch {
+    // nothing saved
+  }
+  await session.disconnect();
+  session.setConfig(configStore.defaults());
+  drawBrand();
+  render();
+  onboarding.start();
+}
+
 async function finishSetup(cfg) {
   saveConfig(cfg);
   gate.closed = false;
@@ -302,6 +385,11 @@ async function importSetup(fromWelcome = false) {
   try {
     const cfg = configStore.importText(text);
     saveConfig(cfg);
+    try {
+      configStore.clearProgress(storage);
+    } catch {
+      // nothing saved
+    }
     if (fromWelcome) await onboarding.close();
     toast("Setup loaded. Press Connect to drive.", "ok");
   } catch (e) {
@@ -310,27 +398,7 @@ async function importSetup(fromWelcome = false) {
 }
 
 function settings(errors = []) {
-  openSettings(
-    {
-      config: () => session.config,
-      save: saveConfig,
-      connected: () => gate.connected,
-      reconnect: () => (session._hub ? reconnect() : connect()),
-      onboard: (step) => onboarding.start(step, { fromSettings: true }),
-      startOver: () => {
-        try {
-          storage.removeItem(configStore.SETUP_KEY);
-        } catch {
-          // nothing saved
-        }
-        session.disconnect();
-        session.setConfig(configStore.defaults());
-        drawBrand();
-        onboarding.start("welcome");
-      },
-    },
-    { errors },
-  );
+  openSettings({ config: () => session.config, save: saveConfig, robotSetup: () => robotSetup() }, { errors });
 }
 
 // ---------------------------------------------------------------- drawing
@@ -547,9 +615,12 @@ if (FAKE) {
 if (DEMO) {
   connect();
 } else if (firstRun) {
-  onboarding.start("welcome");
+  // First run is explicit: no saved setup -> the setup (or carry on with a half-done one).
+  const progress = configStore.loadProgress(storage);
+  if (progress) onboarding.resume(progress);
+  else onboarding.start();
 } else if (bootErrors.length) {
-  settings(bootErrors);
+  robotSetup(bootErrors);
 }
 
 // Offline: cache the app so a venue with bad wifi still works. Service workers only

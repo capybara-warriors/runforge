@@ -4,6 +4,8 @@
 //
 // {
 //   version: 1,
+//   robotName: "Chompy",        what the team calls the robot (shown at the top, names the exported file)
+//   hubName: "Pybricks Hub",    the hub's Bluetooth name when it was set up ("" = not known)
 //   team: "My Team",
 //   drive: {
 //     left:  { port: "A", direction: "counterclockwise" },
@@ -14,15 +16,17 @@
 //   names: { robot: "robot", left: "left_arm", right: "right_arm", gears: "set_gears" },
 //   arcs: false,
 //   savedAttachments: [{ name: "lift arm", gears: [12, 36] }],
+//   measured: { motors: true, wheel: false, axle: false },   what the team has checked on the real robot
 // }
 //
 // A direction is the way the motor turns when the robot drives FORWARD (drive motors),
 // or when the arm moves the way the team calls "up" (attachment motors).
 
-import { gearsOk } from "./codegen.js";
+import { gearsOk, ratio } from "./codegen.js";
 
 export const SETUP_KEY = "runforge.setup.v1";
 export const PROGRAM_KEY = "runforge.program.v1";
+export const PROGRESS_KEY = "runforge.setup-progress.v1";
 export const PORT_LETTERS = ["A", "B", "C", "D", "E", "F"];
 export const DIRECTIONS = ["clockwise", "counterclockwise"];
 
@@ -37,6 +41,8 @@ export class ConfigError extends Error {
 export function defaults() {
   return {
     version: 1,
+    robotName: "",
+    hubName: "",
     team: "My Team",
     drive: {
       left: { port: "A", direction: "counterclockwise" },
@@ -51,6 +57,7 @@ export function defaults() {
     names: { robot: "robot", left: "left_arm", right: "right_arm", gears: "set_gears" },
     arcs: false,
     savedAttachments: [],
+    measured: { motors: false, wheel: false, axle: false },
   };
 }
 
@@ -110,6 +117,8 @@ export function normalize(anything) {
   const names = isObject(src.names) ? src.names : {};
   const out = {
     version: 1,
+    robotName: typeof src.robotName === "string" ? src.robotName.trim().slice(0, 40) : d.robotName,
+    hubName: typeof src.hubName === "string" ? src.hubName.slice(0, 40) : d.hubName,
     team: typeof src.team === "string" ? src.team.slice(0, 40) : d.team,
     drive: {
       left: cleanMotor(drive.left, d.drive.left),
@@ -141,6 +150,15 @@ export function normalize(anything) {
     }
   }
   out.savedAttachments = [...byName.values()];
+  // A setup from before this was kept: the motors were set up (there was no other way
+  // to get one), and a size that isn't the starting size was measured.
+  const measured = isObject(src.measured) ? src.measured : {};
+  const was = (key, guess) => (typeof measured[key] === "boolean" ? measured[key] : guess);
+  out.measured = {
+    motors: was("motors", isObject(src.drive)),
+    wheel: was("wheel", out.drive.wheelDiameter !== d.drive.wheelDiameter),
+    axle: was("axle", out.drive.axleTrack !== d.drive.axleTrack),
+  };
   return out;
 }
 
@@ -220,6 +238,25 @@ export function save(storage, cfg) {
   storage.setItem(SETUP_KEY, JSON.stringify(cfg));
 }
 
+// Where a half-finished setup had got to, so closing the tab doesn't lose it:
+// { step, draft } or null. The screen decides what a step is called.
+export function loadProgress(storage) {
+  try {
+    const data = JSON.parse((storage && storage.getItem(PROGRESS_KEY)) || "null");
+    return isObject(data) && typeof data.step === "string" && isObject(data.draft) ? { step: data.step, draft: normalize(data.draft) } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProgress(storage, step, draft) {
+  storage.setItem(PROGRESS_KEY, JSON.stringify({ step, draft }));
+}
+
+export function clearProgress(storage) {
+  storage.removeItem(PROGRESS_KEY);
+}
+
 // The one program: its step-code lines (RunForge's own names) and its breakpoints.
 export function loadProgram(storage) {
   const program = { lines: [], breaks: { steps: [], arc: [] } };
@@ -263,6 +300,80 @@ export function importText(text) {
   const { ok, errors } = validate(cfg);
   if (!ok) throw new ConfigError("That setup has a mistake: " + errors.join(" "));
   return cfg;
+}
+
+// What to call the robot on screen.
+export function robotName(cfg) {
+  return (cfg && (cfg.robotName || cfg.hubName)) || "My robot";
+}
+
+// The exported file is named after the robot: runforge-setup-chompy.json.
+export function exportFileName(cfg) {
+  const slug = String((cfg && cfg.robotName) || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return slug ? `runforge-setup-${slug}.json` : "runforge-setup.json";
+}
+
+// ---------------------------------------------------------------- gears
+
+// The LEGO gears a team is likely to have, by tooth count.
+export const GEAR_SIZES = Object.freeze([8, 12, 16, 20, 24, 28, 36, 40, 56, 60]);
+
+// Pairs picked in the app ([[motor gear, arm gear], ...], one pair per shared axle)
+// as set_gears() wants them: [12, 36] for one pair, a list of pairs for more.
+export function gearsFromPairs(pairs) {
+  const clean = pairs.map((pair) => pair.map(Number));
+  return clean.length === 1 ? clean[0] : clean;
+}
+
+export function pairsFromGears(gears) {
+  return (Array.isArray(gears[0]) ? gears : [gears]).map((train) => [train[0], train[train.length - 1]]);
+}
+
+// What gears do, in words: "the arm turns 3 times slower than the motor, and 3 times stronger".
+export function ratioWords(gears) {
+  const r = ratio({ gears });
+  const times = (x) => String(Math.round(x * 10) / 10);
+  if (Math.abs(r - 1) < 0.005) return "the arm turns as fast as the motor";
+  return r > 1
+    ? `the arm turns ${times(r)} times slower than the motor, and ${times(r)} times stronger`
+    : `the arm turns ${times(1 / r)} times faster than the motor, and ${times(1 / r)} times weaker`;
+}
+
+// ---------------------------------------------------------------- the summary
+
+const WAY = { clockwise: "clockwise", counterclockwise: "counterclockwise" };
+
+// Everything the app believes about the robot, in plain words, one row per thing a
+// team can change: [{ id, label, value, flagged }] (id = the part of the setup that
+// "Change" redoes; a saved attachment's row also has its name). flagged = why it may be wrong
+// ("not measured yet"), or "".
+export function summary(cfg) {
+  const m = cfg.measured || {};
+  const wheel = (motor) => `port ${motor.port}, turning ${WAY[motor.direction]} to drive forward`;
+  const rows = [
+    { id: "name", label: "Robot", value: robotName(cfg) + (cfg.team ? ` (team ${cfg.team})` : ""), flagged: cfg.robotName ? "" : "no name yet" },
+    { id: "hub", label: "Hub", value: cfg.hubName || "not connected yet", flagged: "" },
+    { id: "motors", label: "Left wheel", value: wheel(cfg.drive.left), flagged: m.motors ? "" : "not checked yet" },
+    { id: "motors", label: "Right wheel", value: wheel(cfg.drive.right), flagged: m.motors ? "" : "not checked yet" },
+  ];
+  for (const side of ["left", "right"]) {
+    const motor = cfg.attachments[side];
+    rows.push({
+      id: "motors",
+      label: `${side === "left" ? "Left" : "Right"} attachment motor`,
+      value: motor ? `port ${motor.port}, turning ${WAY[motor.direction]} to go up` : "none",
+      flagged: m.motors ? "" : "not checked yet",
+    });
+  }
+  rows.push(
+    { id: "wheel", label: "Wheel size", value: `${cfg.drive.wheelDiameter} mm across`, flagged: m.wheel ? "" : "not measured yet: distances will be roughly right, not exact" },
+    { id: "axle", label: "Distance between the wheels", value: `${cfg.drive.axleTrack} mm`, flagged: m.axle ? "" : "not measured yet: arcs will be roughly right, not exact" },
+  );
+  for (const a of cfg.savedAttachments || []) {
+    rows.push({ id: "attachments", name: a.name, label: `Attachment: ${a.name}`, value: `gears ${pairsFromGears(a.gears).map((p) => p.join(" to ")).join(", then ")}: ${ratioWords(a.gears)}`, flagged: "" });
+  }
+  if (!(cfg.savedAttachments || []).length) rows.push({ id: "attachments", label: "Attachments", value: "none saved", flagged: "" });
+  return rows;
 }
 
 // ---------------------------------------------------------------- calibration

@@ -6,6 +6,7 @@
 import { MOTOR_STEPS, STEPS } from "../core/session.js";
 import { openDialog } from "./dialogs.js";
 import { h, icon, setText, show } from "./dom.js";
+import { attachmentForm, gearsText } from "./gears.js";
 
 export class Controls {
   constructor(root, hintsRoot, actions) {
@@ -58,25 +59,21 @@ export class Controls {
     return this._state?.attach?.[port]?.name || "";
   }
 
-  // Ask for a new attachment's name and gears, then save it on that motor.
+  // Ask for a new attachment's name and gears (picked, not typed), then save it on that motor.
   addAttachment(port) {
-    const name = h("input", { type: "text", class: "text-input", placeholder: "lift arm", autocomplete: "off", "aria-label": "Name", required: true });
-    const gears = h("input", { type: "text", class: "text-input mono", placeholder: "[12, 36]", autocomplete: "off", "aria-label": "Gears", spellcheck: "false" });
-    const form = h(
-      "form",
-      { class: "ask-form" },
-      h("label", { class: "field" }, h("span", { class: "field-label" }, "What is it called?"), name),
-      h("label", { class: "field" }, h("span", { class: "field-label" }, "Its gears, motor first"), gears),
-      h("p", { class: "hint" }, "Count the teeth from the motor to the arm: ", h("code", {}, "[12, 36]"), ". Two gear pairs on shared axles: ", h("code", {}, "[[12, 28], [12, 20]]"), "."),
-      h("div", { class: "dialog-actions" }, h("button", { type: "button", class: "btn", onclick: () => d.close() }, "Cancel"), h("button", { type: "submit", class: "btn primary" }, "Save and put it on")),
+    const form = attachmentForm(
+      {},
+      {
+        saveLabel: "Save and put it on",
+        onSave: (name, gears) => {
+          d.close();
+          this.actions.addAttachment(port, name, gears);
+        },
+        onCancel: () => d.close(),
+      },
     );
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      d.close();
-      this.actions.addAttachment(port, name.value, gears.value);
-    });
-    const d = openDialog({ title: `Add an attachment (${port === "D" ? "left" : "right"} arm)`, className: "small", content: form });
-    name.focus();
+    const d = openDialog({ title: `Add an attachment (${port === "D" ? "left" : "right"} arm)`, className: "small gears-dialog", content: form });
+    form.focusName();
   }
 
   // view: { hints: [[keys, words], ...] }
@@ -110,7 +107,7 @@ export class Controls {
         card.pick.setAttribute("aria-pressed", String(state.motor === port));
         setText(card.pick.querySelector(".motor-port"), `port ${m.port} · ${port === "D" ? "←" : "→"}`);
         const saved = config.savedAttachments || [];
-        const options = [h("option", { value: "" }, "no gears"), ...saved.map((s) => h("option", { value: s.name }, `${s.name} ${JSON.stringify(s.gears)}`)), h("option", { value: "__add" }, "Add an attachment…")];
+        const options = [h("option", { value: "" }, "no gears"), ...saved.map((s) => h("option", { value: s.name }, `${s.name} (${gearsText(s.gears)})`)), h("option", { value: "__add" }, "Add an attachment…")];
         const key = JSON.stringify(saved);
         if (card.select.dataset.key !== key) {
           card.select.dataset.key = key;

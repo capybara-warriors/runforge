@@ -124,6 +124,12 @@ try {
 
   await page.click("[data-action=ob-connect]");
   await page.click("[data-action=ob-do-connect]");
+  await page.waitForSelector("[data-field=robot-name]");
+  assert.equal(await page.inputValue("[data-field=robot-name]"), "pretend hub", "the name starts as the hub's Bluetooth name");
+  await page.fill("[data-field=robot-name]", "Test Robot");
+  await page.fill("[data-field=team]", "Test Team");
+  await page.click("[data-action=ob-name-next]");
+  ok("right after connecting: the robot's name (from the hub's name) and the team");
   await page.click("[data-action=ob-start-motors]");
   let questions = 0;
   for (;;) {
@@ -173,7 +179,9 @@ try {
   ok(`axle calibrated: 1440° asked, ${turned}° turned, 112 -> ${axle} mm`);
   await page.click("[data-action=ob-next]");
 
-  await page.fill("[data-field=team]", "Test Team");
+  await page.waitForSelector("[data-action=ob-attachments-next]");
+  await page.click("[data-action=ob-skip]");
+  await page.waitForSelector(".summary-list");
   await page.click("[data-action=ob-finish]");
   await page.waitForSelector("#onboarding", { state: "hidden" });
   const setup = await saved();
@@ -184,7 +192,10 @@ try {
   assert.equal(setup.drive.wheelDiameter, 55.1);
   assert.equal(setup.drive.axleTrack, axle);
   assert.equal(setup.team, "Test Team");
+  assert.equal(setup.robotName, "Test Robot");
+  assert.equal(setup.hubName, "pretend hub");
   assert.equal(await page.getAttribute("#brand", "data-team"), "Test Team");
+  assert.equal(await page.textContent("#brand [data-value=robot-name]"), "Test Robot");
   ok("the saved setup has the pretend robot's ports, directions and the calibrated sizes");
 
   // ------------------------------------------------------------ connected: paused at the start
@@ -480,7 +491,8 @@ try {
   assert.ok(!(await page.isVisible(".code-tabs")), "no arc tab while arcs are off");
   await page.click("[data-action=settings]");
   await page.waitForSelector("dialog.settings[open]");
-  assert.match(await page.textContent("dialog.settings"), /Forget this setup/);
+  assert.match(await page.textContent("dialog.settings"), /Robot setup/);
+  assert.doesNotMatch(await page.textContent("dialog.settings"), /Forget|Export|Import|Wheel diameter/, "the settings are preferences only");
   await shot("14-settings");
   await page.click(".switch-row");
   await page.click("[data-action=settings-close]");
@@ -501,22 +513,25 @@ try {
   assert.ok(!(await page.isVisible(".code-tabs")));
   ok("the arcs can't be changed; turning arcs off hides them again");
 
-  // ------------------------------------------------------------ settings: export, import
-  await page.click("[data-action=settings]");
+  // ------------------------------------------------------------ Robot setup: export, import
+  await page.click("[data-action=robot-setup]");
+  await page.waitForSelector("#onboarding:not([hidden]) .ob-card[data-step=summary][data-mode=edit]");
   const [download] = await Promise.all([page.waitForEvent("download"), page.click("[data-action=export]")]);
-  assert.equal(download.suggestedFilename(), "runforge-setup.json");
+  assert.equal(download.suggestedFilename(), "runforge-setup-test-robot.json");
   // (a stream, not download.path(): that isn't there when the browser is remote)
   const chunks = [];
   for await (const chunk of await download.createReadStream()) chunks.push(chunk);
   const exported = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   assert.equal(exported.runforge, "setup");
   assert.equal(exported.drive.wheelDiameter, 55.1);
-  ok("export: runforge-setup.json with the setup in it");
+  ok("export (Robot setup): runforge-setup-test-robot.json, named after the robot, with the setup in it");
   const changed = { ...exported, team: "Imported Team" };
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("[data-action=import]")]);
   await chooser.setFiles({ name: "runforge-setup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(changed)) });
-  await page.waitForSelector("dialog[open]", { state: "detached" });
+  await page.waitForFunction(() => /team Imported Team/.test(document.querySelector(".summary-list").textContent));
   assert.equal((await saved()).team, "Imported Team");
+  await page.click("[data-action=ob-leave]");
+  await page.waitForSelector("#onboarding", { state: "hidden" });
   assert.equal(await page.getAttribute("#brand", "data-team"), "Imported Team");
   ok("import: the setup file is loaded and saved");
 

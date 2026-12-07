@@ -201,6 +201,8 @@ One JSON object, saved in the browser's `localStorage` and exported or imported 
 ```js
 {
   version: 1,
+  robotName: "Chompy",       // what the team calls the robot: shown at the top, names the exported file
+  hubName: "Pybricks Hub",   // the hub's Bluetooth name when it was set up ("" = not known)
   team: "My Team",
   drive: {
     left:  { port: "A", direction: "counterclockwise" },
@@ -211,7 +213,29 @@ One JSON object, saved in the browser's `localStorage` and exported or imported 
   names: { robot: "robot", left: "left_arm", right: "right_arm", gears: "set_gears" },
   arcs: false,
   savedAttachments: [{ name: "lift arm", gears: [12, 36] }],
+  measured: { motors: true, wheel: false, axle: false },  // what the team has checked on the real robot
 }
 ```
 
 A direction is the way the motor turns when the robot drives forward (drive motors) or when the arm moves the way the team calls "up" (attachment motors).
+
+There is one setup at a time (the exported file covers a second robot). First run is explicit: `load(storage)` is `null` -> the welcome and the guided setup; a setup -> straight to driving.
+
+For the guided setup and the "Robot setup" screen:
+
+```js
+robotName(cfg)                    // the name to show: robotName, else hubName, else "My robot"
+exportFileName(cfg)               // "runforge-setup-chompy.json"
+summary(cfg)                      // [{ id, label, value, flagged, name? }]: everything the app believes, in plain words.
+                                  //   id = the part "Change" redoes: "name" | "hub" | "motors" | "wheel" | "axle" | "attachments"
+                                  //   flagged = "" or why it may be wrong ("not measured yet: ...")
+loadProgress(storage)             // { step, draft } | null: where a half-finished setup had got to
+saveProgress(storage, step, draft)
+clearProgress(storage)
+GEAR_SIZES                        // the LEGO gears to pick from, by teeth
+gearsFromPairs([[12, 36]])        // picked pairs (motor gear, arm gear; one pair per shared axle) -> gears as set_gears() takes them
+pairsFromGears(gears)             // and back, to edit a saved attachment
+ratioWords(gears)                 // "the arm turns 3 times slower than the motor, and 3 times stronger"
+```
+
+`measured.motors` is set when the wiggle-and-ask answers are in, `measured.wheel` / `measured.axle` when that calibration drive is done; skipping a step leaves its flag false and the summary says so.
