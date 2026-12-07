@@ -501,7 +501,7 @@ function keyHints(state, motorKeys, count, run) {
       ...drive,
       count && ["Enter", run.hint],
       count && ["Space", "one line"],
-      !(count && state.debug && state.debug.cursor >= count) && ["r", "back to start"], // (at the end, Run again does it)
+      count && state.debug && state.debug.cursor > 0 && state.debug.cursor < count && ["r", "back to start"], // only part-way through
       ["u", "undo"],
       ["#", "note"],
       arcs && !motorKeys && ["p", "mark a spot"],
@@ -587,8 +587,9 @@ function render() {
     atEnd: end,
     canStep: canStep(),
     canStop: stoppable,
-    // Back to start is for leaving a run part-way: at the end, Run again does it.
-    canRestart: Boolean(state.debug) && !stoppable && !end,
+    // Back to start is for leaving a run part-way: at the end, Run again does it, and on
+    // line 1 (or with no code yet) the robot is already at the start.
+    canRestart: Boolean(state.debug) && !stoppable && !end && d.cursor > 0,
     canCopy: lines.length > 0,
     canClear: session.code("steps").length > 0 && !stoppable && !lineMoving(),
     mark: cfg.arcs && kind === "steps" ? { enabled: connected && state.phase === "paused" && !motorKeys } : null,
