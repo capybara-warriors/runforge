@@ -50,7 +50,6 @@ const OPTIONS = [
 // session: the Session; kind: "steps" or "arc" to start on.
 export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
   const config = session.config;
-  const attempt = session.state.attempts[session.state.selected];
   let current = option;
   let currentKind = kind === "arc" && config.arcs ? "arc" : "steps";
   let file = "run_A.py";
@@ -128,7 +127,7 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
     }
   });
 
-  const title = attempt ? `Copy attempt ${attempt.letter}` : "Copy";
+  const title = "Copy the code";
   const d = openDialog({
     title,
     className: "wide copy-dialog",

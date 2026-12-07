@@ -67,39 +67,28 @@ The byte protocol is the Pybricks BLE profile: service `c5f50001-8280-46da-89f4-
 
 ## Hub programs (`js/core/programs.js`)
 
-Three MicroPython programs, each starting with a marker comment so the pretend hub knows what it was sent.
+Two MicroPython programs, each starting with a marker comment so the pretend hub knows what it was sent.
 
-**`# runforge:jog`**: the jog program. Same commands and replies as the Python app:
-
-```
-laptop -> hub, one per line        hub -> laptop
-F 10        drive 10 mm (- = back)  CALIBRATING   gyro not ready, light red
-T -5        turn 5 degrees left     BAT 7900      battery millivolts
-S 80 45     set speeds              JOG READY     light green, heading zeroed
-M C 300     spin motor C (0 stops)  AT d h c d    after every command: distance mm, heading
-A C 200 -90 turn motor C -90        degrees, then the two attachment motors' angles
-G C 12,28/12,20   gears on motor C (G C - = none)
-Q           quit                    DONE
-```
-
-Inside the app the right attachment motor is always `C` and the left one `D`, whatever ports they are on; the setup says which ports. `robot.reset()` runs at the green light, so heading 0 is the way the robot faces on the launch spot.
-
-**`# runforge:debug`**: runs an attempt's code one line at a time. It is the jog program with a few more commands: the app reads each code line (`js/core/lines.js`), sends it as one command when it is that line's turn, and waits for `AT`. The hub never holds the code, so stepping, breakpoints, an edit to a line that hasn't run yet and jogging in the middle are all the same thing to it: the next command.
+**`# runforge:debug`**: the one program that drives the robot. It does one command at a time and never holds the code: the app reads each code line (`js/core/lines.js`), sends it as one command when it is that line's turn, and waits for `AT`. An arrow key is a command too. So running, stepping, a breakpoint, a changed number and driving in the middle of a run are all the same thing to the hub: the next command.
 
 ```
-laptop -> hub                        the code line it stands for
-F 200                                robot.straight(200)
-T 90                                 robot.turn(90)          (also a jog turn)
+laptop -> hub                        what it is
+F 200                                robot.straight(200)     (also an arrow key: F 10)
+T 90                                 robot.turn(90)          (also an arrow key: T -5)
 H 90                                 robot.turn(90, absolute=True)
 R 150 45                             robot.arc(radius=150, angle=45)
-A C 200 -90                          right_arm.run_angle(200, -90)
+A C 200 -90                          right_arm.run_angle(200, -90)   (also a motor key)
 GG 12,36 -                           set_gears(left=[12, 36])   (left, then right; - = none)
+G C 12,28/12,20                      gears on motor C, picked in the app (G C - = none)
 W 500                                wait(500)
-S 350 350                            (speeds: test-run speed for code lines, jog speed for arrow keys)
+S 350 350                            (speeds: run speed for code lines, a calmer one for the arrow keys)
 X                                    (let go of the wheels, when the code has finished)
+Q                                    (quit)
 ```
 
-It prints `CALIBRATING`, `BAT`, `DEBUG READY`, then `AT d h c d` and `BAT` after every command, and `ERR text` before the `AT` if a command failed. `robot.reset()` runs once, at the green light, and the program keeps running through every pause, edit and jog until the code is stopped or sent back to the start. So the heading that `turn(..., absolute=True)` counts from never changes in the middle of a run: Pybricks measures an absolute turn in the drive base's own heading, the one `robot.angle()` reports (`pbio_drivebase_drive_turn` in `lib/pbio/src/drivebase.c`), and a jog turn moves along that same heading.
+It prints `CALIBRATING`, `BAT`, `DEBUG READY`, then `AT d h c d` (distance mm, heading degrees, the two attachment motors' angles) and `BAT` after every command, and `ERR text` before the `AT` if a command failed. Inside the app the right attachment motor is always `C` and the left one `D`, whatever ports they are on; the setup says which ports.
+
+`robot.reset()` runs once, at the green light, so heading 0 is the way the robot faces on the launch spot, and the program keeps running through every pause, change and arrow key until it is stopped or sent back to the start. So the heading that `turn(..., absolute=True)` counts from never changes in the middle of a run: Pybricks measures an absolute turn in the drive base's own heading, the one `robot.angle()` reports (`pbio_drivebase_drive_turn` in `lib/pbio/src/drivebase.c`), and an arrow-key turn moves along that same heading.
 
 Absolute turns need Pybricks 4.0 or newer (they arrived in 4.0.0b5).
 
@@ -122,7 +111,7 @@ Q                                           DONE
 
 ## Moves, and the code made from them (`js/core/`)
 
-The path is one ordered list of moves; both kinds of code are built from it, and undo takes the newest one back:
+What the arrow keys drive at one pause is a short list of moves; it is written into the code as step code as each move lands, and undo takes the newest one back:
 
 ```js
 ["F", mm, [x, y, heading]]                    // drove straight, ending at that pose
@@ -140,9 +129,9 @@ x is forward, y is right, in mm from the launch spot; headings are clockwise-pos
 
 ## Code lines (`js/core/lines.js`)
 
-An attempt's code starts as what `stepsCode()` / `arcCode()` make from its moves. The first edit (typed, or jogged in at a pause) turns it into the attempt's own list of lines, kept in `attempt.code.steps` / `attempt.code.arc` with RunForge's own names; the screen shows them with the team's names.
+There is one program: a list of step-code lines, kept in the browser (`runforge.program.v1`) with RunForge's own names and shown with the team's. The arrow keys add lines to it; a kid changes its numbers, deletes lines and adds notes. Nothing types code.
 
-The debugger runs these lines and nothing else, so a line is one of:
+A line is one of:
 
 ```
 robot.straight(200)                 robot.turn(90)      robot.turn(90, absolute=True)
@@ -150,50 +139,60 @@ robot.arc(radius=150, angle=45)     left_arm.run_angle(200, 90)
 set_gears(left=[12, 36])            wait(500)           # a note      (or an empty line)
 ```
 
-each with an optional `# note` after it. Numbers are whole. `parseLine(text, names)` gives `{ok: true, stmt}` or `{ok: false, error}` with the error in words a kid can act on; `renderLine(stmt, names)` writes a line back the one standard way; `wireCommand(stmt)` is what goes to the hub. Every line it accepts is valid Python, so the three copy outputs still compile.
+each with an optional `# note` after it. Numbers are whole. `parseLine(text, names)` reads a line (`{ok: true, stmt}`), `renderLine(stmt, names)` writes it back the one standard way, `wireCommand(stmt)` is what goes to the hub. `lineNumbers(text)` finds the numbers a kid may change and `setLineNumber(text, n, value, names)` changes one, or says in plain words why not (a decimal, too big, an arc with radius 0). Every line is valid Python, so the three copy outputs compile.
+
+With arcs on there is a second view, "Smooth arcs": `arcCode()` over `movesFromLines(lines)`, so it is always made from the step code (its `# spot N` notes are the must-hit spots). It can be run, stepped and copied, never changed.
 
 ## The session (`js/core/session.js`)
 
-`Session` is the app without a screen: it owns the connection state, the jog (pose, queue, undo), the attempts, their code and the debugger. The UI calls its methods and redraws on `change`. It is tested in Node against the pretend hub.
+`Session` is the app without a screen: the connection, the program, and the debugger that runs it and drives the robot. The UI calls its methods and redraws on `change`. It is tested in Node against the pretend hub.
 
-`state.phase` is one of `disconnected`, `connecting`, `ready`, `uploading`, `calibrating`, `jog` (driving a new attempt), `driving` (a code line is moving the robot), `paused` (the debugger is waiting: the arrow keys work), `lost`.
+There are no attempts and no recording phase. Whenever the hub program is running and no line is moving, the arrow keys drive and what they drive is written into the code where the robot is.
 
-### The debugger
+`state.phase` is one of `disconnected`, `connecting`, `ready` (connected, no program on the hub: the robot belongs on the launch spot), `uploading`, `calibrating`, `driving` (a code line is moving the robot), `paused` (waiting: the arrow keys drive), `lost`.
+
+`state.callout` is the big word: `CONNECT`, `SEARCHING`, `LOST`, `UPLOADING`, `HANDS OFF`, `READY` (at the start), `DRIVE` (nothing left to run here: the arrow keys add code), `DRIVING`, `PAUSED`, `DONE`, `STOPPED`, `MOTOR` (waiting, with the motor keys on).
 
 ```js
-state.debug = null            // no code is loaded on the hub
+state.kind                    // "steps" | "arc": which code is on screen and runs ("arc" only with arcs on)
+state.debug = null            // no program on the hub: at the start, nothing has run, the map robot is at START
 state.debug = {
-  index,                      // which attempt
   kind,                       // "steps" | "arc"
-  status,                     // "starting" (uploading, gyro) | "running" (a line is moving) | "paused" | "finished"
-  cursor,                     // the line that runs next (lines.length when finished); lines before it have run
+  status,                     // "starting" (sending, gyro) | "running" (a line is moving) | "paused" | "finished" (a run reached the end)
+  cursor,                     // the line that runs next (= how many lines there are, at the end); lines before it have run
   current,                    // the line moving right now, or null
-  jogged,                     // how many code lines the arrow keys have added at this pause
+  jogged,                     // how many code lines the arrow keys have added or changed at this pause (they end just before cursor)
 }
+state.jog = { busy, waiting, ... }   // an arrow-key move is on its way / how many are waiting
 
-session.code(kind, names?)         // the selected attempt's lines, as shown (edits included)
-session.isEdited(kind)             // the code is no longer just what was driven
-session.breaks(kind)               // [line index, ...] of the breakpoints, sorted
-session.toggleBreak(i, kind)       // on a note or empty line it lands on the next code line
+session.code(kind = state.kind, names?)  // the lines as shown
+session.setKind(kind)              // true | false: only at the start (debug null, or cursor 0)
+session.breaks(kind?)              // [line index, ...] of the breakpoints, sorted
+session.toggleBreak(i, kind?)      // on a note or empty line it lands on the next code line
 
-session.checkLine(text)            // {ok: true} | {ok: false, error}, for checking while typing
-session.editLine(i, text, kind)    // same result; on ok the line is replaced (written the standard way)
-session.insertLine(i, text, kind)  // same result; inserts before line i (i = length adds at the end)
-session.deleteLine(i, kind)        // true | false
-session.revertCode(kind)           // throw the edits away: back to what was driven
+session.numbers(i)                 // [{start, end, value, unit}]: the numbers in line i that can be changed;
+                                   //   start/end are positions in the shown text, unit is "mm" | "deg" | "ms" | "speed"
+session.setNumber(i, n, value)     // {ok: true} | {ok: false, error}; value is a number or the text typed
+session.deleteLine(i)              // true | false
+session.note(text, i = null)       // a note before line i, or (null) where the robot is; true | false
+session.startOver()                // empty the program and go back to the start
 
-await session.go(kind)             // Run: from the top if nothing is loaded, else on from the pause, to the next breakpoint or the end
-await session.step(kind)           // one line, then pause
-await session.stop()               // stop the robot now (ends the program on the hub)
-await session.restart()            // back to the start: ends the program, nothing is "run" any more
+await session.go()                 // Run
+await session.step()               // one line, then pause
+await session.stop()               // stop the robot now
+session.canStop()                  // is anything moving or being sent? (Stop is live only then)
+await session.restart()            // back to the start
 ```
 
+- `connect()` sends the program and pauses at line 1 (`cursor` 0), so the arrow keys drive straight away. With an empty program that is also the end: drive, and the code appears.
+- `go()`: with no program on the hub it sends it and runs from the top; at a pause it carries on from the cursor; at the end of the code it starts again from the top (so the robot must be back on the launch spot). It stops at the next breakpoint or the end. `step()` is the same for one line.
+- An arrow key with no program on the hub sends it and pauses at line 1; that press does not drive.
 - A breakpoint pauses before its line runs. Run from a pause does not stop again on the line it is paused at.
-- Code can be edited whenever no line is moving. `editLine` and friends return `{ok: false, error}` while one is.
-- While `phase === "paused"` (status `paused` or `finished`), `move()`, `nudge()`, `undo()` and `note()` work as in a jog. What they drive is written into the code at the cursor as it happens, merged by the step-code rules (and into the line before, when that is the same kind of move: `straight(200)` plus two 10 mm presses becomes `straight(220)`). `cursor` moves past the new lines; `go()` / `step()` carry on with the rest.
-- A line the hub couldn't do (`ERR`, or a `run_angle` on a motor that isn't plugged in) pauses the run with that line still next, so changing or deleting it and pressing Run carries on.
-- After `stop()` or `restart()`, or when the hub's button ends the program, `state.debug` is `null`: the next `go()` / `step()` sends the program again and starts at the top, so the robot must be on its launch spot.
-- Picking another attempt, or starting a new one, ends a debug session.
+- While `phase === "paused"`, `move()`, `nudge()`, `undo()`, `mark()` work. What they drive is written into the step code at the cursor as it happens, merged by the step-code rules (and into the line before, when that is the same kind of move: `straight(200)` plus two 10 mm presses becomes `straight(220)`). `cursor` moves past the new lines; `go()` / `step()` carry on with the rest. `undo()` takes back the moves made since the last Run, Step or change to the code.
+- Only the step code can be changed, and only while nothing is moving: `setNumber`, `deleteLine`, `note` and the arrow keys refuse (with a message) while a line moves or while the arc view is on screen.
+- A line the hub couldn't do (`ERR`, or a `run_angle` on a motor that isn't plugged in) pauses the run with that line still next.
+- `stop()` and `restart()` both end the program on the hub, as does the hub's own button: `state.debug` is `null`, `phase` is `ready`, and the message says to put the robot back on the launch spot. `stop()` is for a robot that is moving (`canStop()`); at a pause it only says to use Back to start.
+- `state.attach` is the gears on the attachment motors right now: none when the program starts, then whatever a `set_gears` line or `putOn()` (at a pause) put on.
 
 ## The setup (`js/core/config.js`)
 

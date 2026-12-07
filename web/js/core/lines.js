@@ -1,9 +1,9 @@
-// One line of an attempt's code: reading it, writing it back, and the command that makes
-// the hub do it.
+// One line of the code: reading it, writing it back, changing a number in it, and the
+// command that makes the hub do it.
 //
 // The debugger doesn't upload the code. It keeps one small program running on the hub
 // and sends each line as a command when it is that line's turn (see "runforge:debug" in
-// programs.js), so a line can be stepped, edited or have moves jogged in before it
+// programs.js), so a line can be stepped, changed or have moves driven in before it
 // without the hub ever restarting. That only works for lines the app understands, so
 // the code is made of these and nothing else:
 //
@@ -14,7 +14,7 @@
 // each with an optional "# note" after it. Numbers are whole, because the hub drops the
 // decimals anyway (see path_math.js). Every line parseLine() accepts is valid Python.
 
-import { INTERNAL_NAMES, gearsOk, trains } from "./codegen.js";
+import { INTERNAL_NAMES, gearsOk, simulate, trains } from "./codegen.js";
 
 const WHOLE = /^[+-]?\d+$/;
 const DECIMAL = /^[+-]?(\d+\.\d*|\.\d+)$/;
@@ -291,4 +291,79 @@ export function mergeLines(before, after) {
     return deg === 0 ? "" : renderLine({ ...x, deg });
   }
   return undefined;
+}
+
+// ---------------------------------------------------------------- changing a number
+
+// The numbers a kid may change, per kind of line: [the statement's field, its unit].
+const FIELDS = {
+  straight: [["mm", "mm"]],
+  turn: [["deg", "deg"]],
+  arc: [["radius", "mm"], ["angle", "deg"]],
+  motor: [["speed", "speed"], ["deg", "deg"]],
+  wait: [["ms", "ms"]],
+};
+
+// Where those numbers are in a line as shown: [{ start, end, value, unit }], in order.
+// (Gears are picked in the app, not typed, so a set_gears line has none.)
+export function lineNumbers(text, names = INTERNAL_NAMES) {
+  const parsed = parseLine(text, names);
+  const fields = parsed.ok && FIELDS[parsed.stmt.op];
+  if (!fields) return [];
+  const hash = text.indexOf("#");
+  const stop = hash < 0 ? text.length : hash;
+  const number = /-?\d+/g;
+  number.lastIndex = text.indexOf("(");
+  const found = [];
+  for (let m; found.length < fields.length && (m = number.exec(text)) && m.index < stop; ) {
+    found.push({ start: m.index, end: m.index + m[0].length, value: Number(m[0]), unit: fields[found.length][1] });
+  }
+  return found;
+}
+
+// Change number n of a line: { ok: true, line } or { ok: false, error } saying what to
+// type instead. value is a number, or the text a kid typed.
+export function setLineNumber(text, n, value, names = INTERNAL_NAMES) {
+  const parsed = parseLine(text, names);
+  const fields = parsed.ok && FIELDS[parsed.stmt.op];
+  if (!fields || !fields[n]) return fail("That number can't be changed.");
+  const typed = String(value ?? "").trim();
+  if (typed === "") return fail("Type a whole number, like 200.");
+  if (!/^[+-]?[\d.]+$/.test(typed)) return fail(`"${typed}" isn't a number. Type a whole number, like 200.`);
+  // Written into the line and read back, so it gets the same checks as any line.
+  const checked = parseLine(renderLine({ ...parsed.stmt, [fields[n][0]]: typed }, names), names);
+  return checked.ok ? { ok: true, line: renderLine(checked.stmt, names) } : checked;
+}
+
+// ---------------------------------------------------------------- arcs from step code
+
+const SPOT = /^spot \d+(?:: (.*))?$/;
+
+// The step code read back as moves (see codegen.js), so arcCode() can smooth it: where
+// each line leaves the robot comes from simulate(). "# spot 2: bridge" notes are the
+// must-hit spots. Lines are in RunForge's own names. Returns { moves, end }.
+export function movesFromLines(lines) {
+  const ends = simulate(lines).lineEnds;
+  const moves = [];
+  let gears = { C: null, D: null };
+  let before = [0, 0, 0];
+  lines.forEach((line, i) => {
+    const parsed = parseLine(line);
+    const stmt = parsed.ok ? parsed.stmt : { op: "blank" };
+    const pose = ends[i];
+    if (stmt.op === "straight") moves.push(["F", stmt.mm, pose.slice()]);
+    else if (stmt.op === "turn") moves.push(["T", pose[2], before[2]]);
+    else if (stmt.op === "motor") moves.push(["M", stmt.port, stmt.deg, pose.slice(), stmt.speed, { ...gears }]);
+    else if (stmt.op === "gears") {
+      // "left: lift arm, right: crane" after the line says what the gears are called
+      const called = Object.fromEntries((stmt.comment || "").split(", ").map((part) => part.split(": ")));
+      const on = (side) => (stmt[side] ? { name: called[side] || "gears", gears: stmt[side] } : null);
+      gears = { C: on("right"), D: on("left") };
+    } else if (stmt.op === "note") {
+      const spot = SPOT.exec(stmt.text);
+      moves.push(spot ? ["P", pose.slice(), spot[1] || ""] : ["#", stmt.text]);
+    }
+    before = pose;
+  });
+  return { moves, end: before };
 }

@@ -99,8 +99,8 @@ function lineHub() {
 
 test("lines split across chunk boundaries, \\r\\n and \\n both work", () => {
   const { lines, feed } = lineHub();
-  feed("CALI", "BRATING\r\nBAT 79", "00\nJOG", " READY\n", "\n", "AT 1 2.5 0 0\r", "\n");
-  assert.deepEqual(lines, ["CALIBRATING", "BAT 7900", "JOG READY", "", "AT 1 2.5 0 0"]);
+  feed("CALI", "BRATING\r\nBAT 79", "00\nDEBUG", " READY\n", "\n", "AT 1 2.5 0 0\r", "\n");
+  assert.deepEqual(lines, ["CALIBRATING", "BAT 7900", "DEBUG READY", "", "AT 1 2.5 0 0"]);
 });
 
 test("a letter split between two chunks comes out whole; bad bytes don't stop the next line", () => {

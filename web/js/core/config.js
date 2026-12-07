@@ -22,7 +22,7 @@
 import { gearsOk } from "./codegen.js";
 
 export const SETUP_KEY = "runforge.setup.v1";
-export const ATTEMPTS_KEY = "runforge.attempts.v1";
+export const PROGRAM_KEY = "runforge.program.v1";
 export const PORT_LETTERS = ["A", "B", "C", "D", "E", "F"];
 export const DIRECTIONS = ["clockwise", "counterclockwise"];
 
@@ -220,18 +220,24 @@ export function save(storage, cfg) {
   storage.setItem(SETUP_KEY, JSON.stringify(cfg));
 }
 
-export function loadAttempts(storage) {
+// The one program: its step-code lines (RunForge's own names) and its breakpoints.
+export function loadProgram(storage) {
+  const program = { lines: [], breaks: { steps: [], arc: [] } };
   try {
-    const text = storage && storage.getItem(ATTEMPTS_KEY);
-    const data = text ? JSON.parse(text) : [];
-    return Array.isArray(data) ? data.filter((a) => isObject(a) && Array.isArray(a.moves) && typeof a.letter === "string") : [];
+    const data = JSON.parse((storage && storage.getItem(PROGRAM_KEY)) || "null");
+    if (isObject(data) && Array.isArray(data.lines)) program.lines = data.lines.filter((line) => typeof line === "string");
+    for (const kind of ["steps", "arc"]) {
+      const list = isObject(data) && isObject(data.breaks) && data.breaks[kind];
+      if (Array.isArray(list)) program.breaks[kind] = list.filter((b) => Number.isInteger(b) && b >= 0);
+    }
   } catch {
-    return [];
+    // not ours, or damaged: start empty
   }
+  return program;
 }
 
-export function saveAttempts(storage, attempts) {
-  storage.setItem(ATTEMPTS_KEY, JSON.stringify(attempts));
+export function saveProgram(storage, program) {
+  storage.setItem(PROGRAM_KEY, JSON.stringify(program));
 }
 
 // ---------------------------------------------------------------- files

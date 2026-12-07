@@ -1,19 +1,20 @@
 // The keyboard: driving is keyboard only. Every key is ignored while the focus is in a
-// text box or menu (typing a line of code must not drive the robot), while a dialog is
-// open (Esc closes dialogs; the browser does that) and during the setup.
+// text box or menu (typing a number must not drive the robot), while a dialog is open
+// (Esc closes dialogs; the browser does that) and during the setup.
 
 import { typing } from "./dom.js";
 
 const ARROWS = { ArrowUp: "forward", ArrowDown: "back", ArrowLeft: "left", ArrowRight: "right" };
 
 // app: { blocked(), move(dir), stepBy(d), setStep(i), undo(), note(), toggleKeys(), main(),
-//        step(), newAttempt(), copy(), stop(), restart(), pick(step), hasAttempts(),
-//        arcs(), mark(), setTab(kind), toggleBreak(), edit(), deleteLine(), insertLine(),
-//        select(delta), escape() }
+//        step(), startOver(), copy(), stop(), restart(), arcs(), mark(), setTab(kind),
+//        toggleBreak(), edit(), deleteLine(), select(delta), escape() }
 export function installKeys(app) {
+  // Enter and Space press a button that has the keyboard focus. Only Tab puts it there:
+  // a mouse click never leaves the focus on a button (see main.js).
   const onFocusableControl = () => {
     const el = document.activeElement;
-    return el && el !== document.body && !el.classList.contains("chip") && el.matches("button, a, [tabindex]");
+    return el && el !== document.body && el.matches("button, a, [tabindex]");
   };
 
   document.addEventListener("keydown", (e) => {
@@ -27,23 +28,14 @@ export function installKeys(app) {
     }
     switch (e.key) {
       case " ":
-        // Space presses a focused button; anywhere else it is Step.
         if (onFocusableControl()) return;
         e.preventDefault();
         if (!e.repeat) app.step();
         return;
       case "Enter":
-        if (onFocusableControl()) return; // Enter presses the focused button
+        if (onFocusableControl()) return;
         e.preventDefault();
         if (!e.repeat) app.main();
-        return;
-      case "Tab":
-        // Tab picks the next attempt (Shift+Tab the one before) unless the focus is
-        // already on a control, where Tab moves the focus as usual.
-        if (app.hasAttempts() && !onFocusableControl()) {
-          e.preventDefault();
-          app.pick(e.shiftKey ? -1 : 1);
-        }
         return;
       case "Escape":
         app.escape();
@@ -74,7 +66,7 @@ export function installKeys(app) {
         break;
       case "n":
       case "N":
-        app.newAttempt();
+        app.startOver();
         break;
       case "c":
       case "C":
@@ -96,10 +88,6 @@ export function installKeys(app) {
       case "E":
       case "F2":
         app.edit();
-        break;
-      case "i":
-      case "I":
-        app.insertLine();
         break;
       case "Delete":
         app.deleteLine();

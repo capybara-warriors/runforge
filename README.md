@@ -11,14 +11,16 @@ It was built for the Capybara Warriors' FIRST LEGO League season, and they're sh
 You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
 
 1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. RunForge wiggles each motor and asks what moved (the left wheel, rolling forward?), so there are no ports to look up. An optional calibration drive measures your wheels. The setup is saved in the browser; **Export** it from the settings to share one file with the rest of the team.
-2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it; pick how far each press goes with the step sizes (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
-3. **Done.** Press Enter. The code for what you drove is in the code panel: a few `straight()` and `turn()` lines.
-4. **Run it, and fix it.** Put the robot back on the launch spot. The code panel works like a debugger:
-   - **Run** (Enter) drives the code. **Step** (Space) drives one line and pauses. **Stop** (`x`) stops the robot at once.
+2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it, and every move appears in the code panel as you make it: a few `straight()` and `turn()` lines. Pick how far each press goes with the step sizes (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
+3. **Run it.** Put the robot back on the launch spot and press Enter. The code panel works like a debugger:
+   - **Run** (Enter) drives the code from the launch spot. **Step** (Space) drives one line and pauses.
    - Click a line number to put a **breakpoint** there: Run pauses before that line.
+   - **Stop** (`x`) stops a moving robot at once. After a Stop, put the robot back on the launch spot and run from the top.
+4. **Fix it.** This is the part worth learning: run to where it goes wrong, and fix it there.
    - At a pause, the arrow keys nudge the robot, and what you nudge is written into the code right there. If the robot stopped 20 mm short, tap forward twice and `straight(200)` becomes `straight(220)`. Then Run or Step carries on with the rest.
-   - Click a line to **change it**: a number, a whole new line, or a note. A line with a mistake says what to fix and isn't used until it's right.
-   - **Back to start** (`r`) ends the run, so you can put the robot on the launch spot and try the fixed code from the top.
+   - Click a **number** in the code to change it: type a new one, or press up and down to change it by the step size.
+   - Delete a line you don't want, or add a note (`#`).
+   - **Back to start** (`r`) ends the run, so you can put the robot on the launch spot and try the fixed code from the top. **Start over** (`n`) empties the code.
 5. **Copy it.** Three ways, depending on what your team already has:
    - **Just the moves**, to paste into a program you already have. The settings say what your program calls the robot and its motors.
    - **A complete program** that runs as pasted into Pybricks Code.
@@ -26,20 +28,20 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
 
 | Keys | What they do |
 |---|---|
-| ← ↑ → ↓ | drive (up/down = straight, left/right = turn), while driving a new attempt and at a pause |
+| ← ↑ → ↓ | drive (up/down = straight, left/right = turn) whenever the robot is waiting; the moves go into the code where the robot is |
 | `[` `]` or `1`–`5` | step size |
 | `u` | undo the last move |
 | `#` | add a note to the code |
 | `m` | motor keys and back: ← → pick an attachment motor, ↑ ↓ turn it one step |
-| Enter | done · run the code (or carry on from a pause) |
+| Enter | run the code from the launch spot (or carry on from a pause) |
 | Space | step: run one line, then pause |
-| `x` | stop |
+| `x` | stop the robot now |
 | `r` | back to the start |
 | `b` | breakpoint on the picked line |
-| `n` | new attempt |
+| `n` | start over with empty code |
 | `c` | copy the code |
 
-The code a run can step through is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()` and `wait()` lines, and notes. The app comes in dark and light (it follows your computer; the settings can fix one).
+The code is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()` and `wait()` lines, and notes. The app comes in dark and light (it follows your computer; the settings can fix one).
 
 **Try it without a robot:** press "Try it without a robot" on the first screen, or open [capybara-warriors.github.io/runforge/?demo](https://capybara-warriors.github.io/runforge/?demo).
 

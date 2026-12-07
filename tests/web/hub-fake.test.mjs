@@ -9,14 +9,6 @@ import { HubError } from "../../web/js/hub/errors.js";
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const isCode = (code) => (e) => e instanceof HubError && e.code === code;
 
-const JOG = `# runforge:jog
-def _set_gears(left=None, right=None):
-    pass
-
-_set_gears(left=[12, 36], right=[[12, 28], [12, 20]])  # left: lift (x3), right: two trains
-print("JOG READY")
-`;
-
 // The debug program's stand-in: the real one is debugProgram() in js/core/programs.js.
 // _set_gears is called the way the real one calls it (indented, with no gears in it).
 const DEBUG = `# runforge:debug
@@ -68,7 +60,7 @@ test("the pretend hub looks like a hub", async () => {
   assert.equal(hub.isFake, true);
   assert.equal(hub.name, "");
   assert.equal(hub.connected, false);
-  await assert.rejects(hub.run(JOG), isCode("not-connected"));
+  await assert.rejects(hub.run(DEBUG), isCode("not-connected"));
   await assert.rejects(hub.writeLine("F 1"), isCode("not-connected"));
   await hub.connect();
   assert.equal(hub.name, "pretend hub");
@@ -85,58 +77,8 @@ test("connect takes about 300 ms at delayScale 1", async () => {
 
 test("a program with a mistake fails to compile here too", async () => {
   const { hub } = await connected();
-  await assert.rejects(hub.run("# runforge:jog\nx = (\n"), (e) => isCode("compile")(e) && e.lines.length > 0);
+  await assert.rejects(hub.run("# runforge:debug\nx = (\n"), (e) => isCode("compile")(e) && e.lines.length > 0);
   assert.equal(hub.running, false);
-});
-
-test("jog: the Python FakeHub's replies, in the same number format", async () => {
-  const { hub, ev } = await connected();
-  await hub.run(JOG);
-  assert.equal(hub.running, true);
-  assert.deepEqual(ev.running, [true]);
-  assert.equal(ev.progress.at(-1), 1);
-  assert.deepEqual(ev.line, []); // replies come later, never inside run()
-  await lineCount(ev, 3);
-  assert.deepEqual(ev.line, ["CALIBRATING", "BAT 7900", "JOG READY"]);
-
-  assert.deepEqual(await ask(hub, ev, "F 10", 2), ["AT 10 0.0 0 0", "BAT 7850"]);
-  assert.deepEqual(await ask(hub, ev, "T 5", 2), ["AT 10 5.06 0 0", "BAT 7849"]);
-  assert.deepEqual((await ask(hub, ev, "T -10", 2))[0], "AT 10 -5.06 0 0");
-  assert.deepEqual((await ask(hub, ev, "F -15.5", 2))[0], "AT -5 -5.06 0 0");
-  assert.deepEqual((await ask(hub, ev, "S 80 45", 2))[0], "AT -5 -5.06 0 0");
-  // Arm C has the two gear trains (28/12 * 20/12), arm D the 12:36: angles are at the arm.
-  assert.deepEqual((await ask(hub, ev, "A C 200 -90", 2))[0], "AT -5 -5.06 -90 0");
-  assert.deepEqual((await ask(hub, ev, "A D 200 45", 2))[0], "AT -5 -5.06 -90 45");
-  // New gears on D: like a motor made again, its angle jumps (77 arm degrees here).
-  assert.deepEqual((await ask(hub, ev, "G D -", 2))[0], "AT -5 -5.06 -90 77");
-  // 76, not 77: (motor - zero) / gear lands a hair under 77 and int() cuts it down.
-  // Python's FakeHub prints 76 for the same moves too.
-  assert.deepEqual((await ask(hub, ev, "G C 12,36", 2))[0], "AT -5 -5.06 76 77");
-
-  await hub.writeLine("Q");
-  await until(ev, () => !hub.running);
-  assert.equal(ev.line.at(-1), "DONE");
-  assert.deepEqual(ev.running, [true, false]);
-});
-
-test("jog: a motor left spinning keeps turning", async () => {
-  const { hub, ev } = await connected();
-  await hub.run("# runforge:jog\n");
-  await lineCount(ev, 3);
-  await ask(hub, ev, "M C 1000", 2);
-  await tick(100);
-  const at = (await ask(hub, ev, "M C 0", 2))[0].split(" ");
-  assert.ok(Number(at[3]) >= 80, at.join(" ")); // ~0.1 s at 1000 deg/s, no gears
-  const again = (await ask(hub, ev, "F 0", 2))[0].split(" ");
-  await tick(50);
-  assert.equal((await ask(hub, ev, "F 0", 2))[0].split(" ")[3], again[3]); // stopped
-});
-
-test("jog without a _set_gears line has no gears", async () => {
-  const { hub, ev } = await connected();
-  await hub.run("# runforge:jog\nprint('hi')\n");
-  await lineCount(ev, 3);
-  assert.deepEqual((await ask(hub, ev, "A C 100 30", 2))[0], "AT 0 0.0 30 0");
 });
 
 // --- debug ---------------------------------------------------------------------------
@@ -161,8 +103,11 @@ test("debug: CALIBRATING, BAT, DEBUG READY, then AT and BAT after every command"
   const { hub, ev } = await debugging();
   assert.equal(hub.running, true);
   assert.deepEqual(await ask(hub, ev, "F 200", 2), ["AT 200 0.0 0 0", "BAT 7850"]);
-  assert.deepEqual(await ask(hub, ev, "T 90", 2), ["AT 200 91.17 0 0", "BAT 7849"], "a relative turn, like the jog's");
+  assert.deepEqual(await ask(hub, ev, "T 90", 2), ["AT 200 91.17 0 0", "BAT 7849"], "a relative turn, like an arrow key's");
   assert.deepEqual(await ask(hub, ev, "F -50", 2), ["AT 150 91.17 0 0", "BAT 7848"]);
+  // the distance is printed as a whole mm, cut towards 0 like Python's int()
+  assert.deepEqual((await ask(hub, ev, "F -15.5", 2))[0], "AT 134 91.17 0 0");
+  assert.deepEqual((await ask(hub, ev, "F 15.5", 2))[0], "AT 150 91.17 0 0");
   for (const cmd of ["W 500", "S 500 400", "X", "W 0"]) {
     assert.deepEqual((await ask(hub, ev, cmd, 2))[0], "AT 150 91.17 0 0", `${cmd} doesn't move anything`);
   }
@@ -229,7 +174,7 @@ test("debug: A turns an arm, GG makes both motors again with new gears", async (
   assert.deepEqual(atOf(await ask(hub, ev, "GG - 12,28/12,20", 2)), [0, 0, 77, 77]);
   const [, , c] = atOf(await ask(hub, ev, "A C 200 90", 2));
   assert.ok(c === 166 || c === 167, `90 arm degrees on from 77: ${c}`);
-  // G on one motor still works, as in the jog
+  // G puts gears on one motor (picked in the app at a pause): like a motor made again, its angle jumps
   assert.deepEqual(atOf(await ask(hub, ev, "G D 12,36", 2)).slice(3), [77]);
 });
 
@@ -276,21 +221,21 @@ test("debug: a move's time depends on the speed last set (delayScale 1)", async 
 
 test("debug: run() replaces the running program", async () => {
   const { hub, ev } = await debugging();
-  await hub.run(JOG);
+  await hub.run(SETUP);
   assert.deepEqual(ev.running, [true, false, true]);
-  await lineCount(ev, 6);
-  assert.deepEqual(ev.line.slice(3), ["CALIBRATING", "BAT 7900", "JOG READY"]);
+  await lineCount(ev, 5);
+  assert.deepEqual(ev.line.slice(3), ["PORTS ABCD", "SETUP READY"]);
 });
 
 test("stop() ends the program; halt() waits for it", async () => {
   const { hub, ev } = await connected();
-  await hub.run(JOG);
+  await hub.run(DEBUG);
   await lineCount(ev, 3);
   await hub.stop();
   assert.equal(hub.running, true); // stop doesn't wait
   await until(ev, () => !hub.running);
 
-  await hub.run(JOG);
+  await hub.run(DEBUG);
   await hub.halt();
   assert.equal(hub.running, false);
   const count = ev.line.length;
@@ -299,17 +244,20 @@ test("stop() ends the program; halt() waits for it", async () => {
   assert.equal(ev.line.length, count);
 });
 
-test("a program without a marker prints nothing and ends", async () => {
-  const { hub, ev } = await connected();
-  await hub.run("print('hello')\n");
-  assert.equal(hub.running, true);
-  await until(ev, () => !hub.running);
-  assert.deepEqual(ev.line, []);
+test("only the debug and setup programs are played: any other prints nothing and ends", async () => {
+  // "# runforge:jog" was a hub program until round 3: it is just "some other program" now
+  for (const source of ["print('hello')\n", "# runforge:jog\nprint('JOG READY')\n"]) {
+    const { hub, ev } = await connected();
+    await hub.run(source);
+    assert.equal(hub.running, true);
+    await until(ev, () => !hub.running);
+    assert.deepEqual(ev.line, [], source);
+  }
 });
 
 test("drop(): connected and running go false, one disconnect, the program is gone", async () => {
   const { hub, ev } = await connected();
-  await hub.run(JOG);
+  await hub.run(DEBUG);
   await lineCount(ev, 3);
   hub.drop();
   hub.drop();
@@ -323,7 +271,7 @@ test("drop(): connected and running go false, one disconnect, the program is gon
 
 test("disconnect() is quiet", async () => {
   const { hub, ev } = await connected();
-  await hub.run(JOG);
+  await hub.run(DEBUG);
   await hub.disconnect();
   await tick(20);
   assert.equal(ev.disconnect, 0);

@@ -13,7 +13,6 @@ import {
   STARTER_NAMES,
   completeProgram,
   debugProgram,
-  jogProgram,
   movesText,
   setupCode,
   setupProbeProgram,
@@ -59,48 +58,7 @@ async function compiles(source, name = "main.py") {
   }
 }
 
-// ---------------------------------------------------------------- jog
-
-for (const [name, cfg] of Object.entries(CONFIGS)) {
-  for (const [label, attach] of [
-    ["no gears", { C: null, D: null }],
-    ["starting gears", { C: cfg.attachments.right ? CRANE : null, D: cfg.attachments.left ? LIFT : null }],
-  ]) {
-    test(`jog program compiles: ${name}, ${label}`, async () => {
-      const src = jogProgram(cfg, attach);
-      assert.ok(src.startsWith("# runforge:jog\n"));
-      await compiles(src);
-      await compileProgram(src);
-    });
-  }
-}
-
-test("jog program: the protocol and the fixed speed", () => {
-  const src = jogProgram(CONFIGS.default, { C: CRANE, D: LIFT });
-  for (const needed of [
-    'print("CALIBRATING")',
-    "while not hub.imu.ready():",
-    "hub.light.on(Color.RED)",
-    "wait(200)",
-    "robot.reset()",
-    "hub.light.on(Color.GREEN)",
-    'print("BAT", hub.battery.voltage())',
-    'print("JOG READY")',
-    'print("AT", robot.distance(), robot.angle(), turned("C"), turned("D"))',
-    'print("DONE")',
-    "speed(150, 90)",
-    "straight_acceleration=2 * mm",
-    "_set_gears(left=[12, 36], right=[[12, 28], [12, 20]])",
-    'elif cmd[0] == "S":',
-    'elif cmd[0] == "G":',
-  ]) {
-    assert.ok(src.includes(needed), needed);
-  }
-  // red light, then reset, then green, then JOG READY
-  const order = ["hub.imu.ready()", "wait(200)", "robot.reset()", "Color.GREEN", "JOG READY"].map((s) => src.indexOf(s));
-  assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.ok(jogProgram(CONFIGS.default).includes("_set_gears()  #"));
-});
+// ---------------------------------------------------------------- shared setup code
 
 test("setup code: internal names always, None for a missing attachment, no Names class", () => {
   const cfg = config((c) => {
@@ -155,7 +113,7 @@ test("debug program: the gyro wait, then DEBUG READY, then one command at a time
   // robot.reset() runs once, at the green light: never again while the program runs
   assert.equal(src.split("robot.reset()").length - 1, 1);
   // the hub never holds the code: no robot moves outside the command handler
-  assert.ok(!src.includes("JOG READY") && !src.includes("LINE"));
+  assert.ok(!src.includes("JOG READY") && !src.includes("LINE") && !src.includes("runforge:jog"));
 });
 
 test("debug program: every command of the protocol, and the line it stands for", () => {
@@ -192,7 +150,7 @@ test("debug program: every command of the protocol, and the line it stands for",
   assert.ok(loop.indexOf("robot.stop()") > atAt && loop.trim().endsWith('print("DONE")'));
 });
 
-test("debug program: run speed matches the copied code's speed; jog speed is the jog's", () => {
+test("debug program: run speed matches the copied code's speed; the arrow keys have a calmer one", () => {
   assert.deepEqual({ ...RUN_SPEED }, { mm: 350, deg: 350 });
   assert.ok(Object.isFrozen(RUN_SPEED));
   assert.ok(RUN_SETTINGS.includes(`straight_speed=${RUN_SPEED.mm}`) && RUN_SETTINGS.includes(`turn_rate=${RUN_SPEED.deg}`));

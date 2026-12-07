@@ -108,9 +108,11 @@ export class Onboarding {
   async _probe() {
     if (this.probe) return this.probe;
     const { gate, hub } = this.app;
-    // Stop the jog (if any) while the Session can still hear it stop, so it keeps
-    // what was driven; only then take the hub for the setup.
-    if (hub.running) await this.app.session.stop();
+    // End the program on the hub (if any) while the Session can still hear it stop;
+    // only then take the hub for the setup. The code itself is kept either way.
+    const session = this.app.session;
+    if (session.canStop()) await session.stop();
+    else if (session.state.debug) await session.restart();
     for (let i = 0; i < 50 && hub.running; i++) await new Promise((r) => setTimeout(r, 40));
     gate.closed = true;
     const probe = new SetupProbe(hub);

@@ -379,13 +379,13 @@ test("running follows status bit 6 and is only emitted on change; stdout becomes
   m.running = true;
   m.sendStatus();
   m.sendStatus();
-  m.print("JOG RE");
+  m.print("DEBUG RE");
   m.print("ADY\r\nAT 1 ");
   m.print("2 3 4\n");
   m.running = false;
   m.sendStatus();
   assert.deepEqual(events.running, [true, false]);
-  assert.deepEqual(events.line, ["JOG READY", "AT 1 2 3 4"]);
+  assert.deepEqual(events.line, ["DEBUG READY", "AT 1 2 3 4"]);
 });
 
 // --- running programs --------------------------------------------------------------------

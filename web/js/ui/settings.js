@@ -1,6 +1,6 @@
 // The settings: re-open any setup step, edit the numbers directly (for coaches who know
 // them), the names the copied code uses, smooth arcs, saved attachments, export /
-// import, start over. Every change is checked with validate() and saved at once when
+// import, forget the setup. Every change is checked with validate() and saved at once when
 // it's good; when it isn't, the screen says what to fix and nothing is saved.
 
 import { DIRECTIONS, PORT_LETTERS, exportText, importText, normalize, validate } from "../core/config.js";
@@ -230,13 +230,13 @@ export function openSettings(app, { errors = [] } = {}) {
       class: "btn danger",
       "data-action": "start-over",
       onclick: async () => {
-        const ok = await confirmBox({ title: "Start over?", text: "This forgets the setup saved in this browser (export it first to keep it). Your attempts stay.", okLabel: "Start over", danger: true });
+        const ok = await confirmBox({ title: "Forget this setup?", text: "This forgets the robot's setup saved in this browser (export it first to keep it), then the setup starts again. Your code stays.", okLabel: "Forget the setup", danger: true });
         if (ok) {
           d.close();
           app.startOver();
         }
       },
-    }, "Start over"),
+    }, "Forget this setup"),
   );
 
   const d = openDialog({

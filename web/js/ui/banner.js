@@ -10,7 +10,7 @@ const LOOKS = {
   SEARCHING: ["wait", "CONNECTING", "bluetooth", true],
   UPLOADING: ["wait", "SENDING", "upload", true],
   "HANDS OFF": ["red", "HANDS OFF", "hand", true],
-  JOG: ["green", "READY", "check", false],
+  DRIVE: ["green", "DRIVE", "robot", false],
   MOTOR: ["amber", "MOTOR KEYS", "motor", false],
   READY: ["green", "READY", "check", false],
   DRIVING: ["blue", "DRIVING", "play", true],

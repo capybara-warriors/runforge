@@ -61,13 +61,41 @@ async function shot(name) {
 }
 
 const state = (expr) => page.evaluate(`(() => { const s = window.__runforge.session; return ${expr}; })()`);
-const until = (expr, timeout = 15000) => page.waitForFunction(`(() => { const s = window.__runforge && window.__runforge.session; return Boolean(s) && (${expr}); })()`, null, { timeout });
-const idle = () => until("s.state.phase === 'jog' && !s.state.jog.busy && s.state.jog.waiting === 0");
-const callout = () => page.getAttribute("#banner", "data-callout");
+
+// Everything a failed wait needs to explain itself: the session, the breakpoints, the
+// hub's errors and where the keyboard focus is.
+const DUMP = `(() => {
+  const r = window.__runforge;
+  if (!r) return "the app isn't loaded";
+  const s = r.session;
+  const a = document.activeElement;
+  return JSON.stringify({
+    phase: s.state.phase, callout: s.state.callout, message: s.state.message, debug: s.state.debug,
+    breaks: s.breaks("steps"), code: s.code("steps"), jog: { busy: s.state.jog.busy, waiting: s.state.jog.waiting },
+    hubRunning: r.hub.running, errors: s.state.errors,
+    activeElement: a ? a.tagName + (a.className ? "." + String(a.className).trim().replace(/\\s+/g, ".") : "") + (a.dataset && a.dataset.action ? "[" + a.dataset.action + "]" : "") : null,
+  }, null, 1);
+})()`;
+
+async function until(expr, timeout = 15000) {
+  try {
+    await page.waitForFunction(`(() => { const s = window.__runforge && window.__runforge.session; return Boolean(s) && (${expr}); })()`, null, { timeout });
+  } catch (e) {
+    let dump = "";
+    try {
+      dump = await page.evaluate(DUMP);
+    } catch {
+      dump = "(no state: the page is gone)";
+    }
+    throw new Error(`timed out after ${timeout} ms waiting for: ${expr}\nstate: ${dump}`);
+  }
+}
+// The arrow keys' moves have all landed and been written into the code.
+const idle = () => until("s.state.phase === 'paused' && !s.state.jog.busy && s.state.jog.waiting === 0");
 // The screen redraws on the next animation frame after the session changes: wait for it.
 const bannerSays = (word, timeout = 15000) => page.waitForSelector(`#banner[data-callout="${word}"]`, { timeout });
 const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("runforge.setup.v1") || "null"));
-const savedAttempts = () => page.evaluate(() => JSON.parse(localStorage.getItem("runforge.attempts.v1") || "[]"));
+const savedProgram = () => page.evaluate(() => localStorage.getItem("runforge.program.v1"));
 
 // What a kid watching the pretend robot would answer to "What moved?".
 function answerFor(text) {
@@ -159,16 +187,41 @@ try {
   assert.equal(await page.getAttribute("#brand", "data-team"), "Test Team");
   ok("the saved setup has the pretend robot's ports, directions and the calibrated sizes");
 
-  // ------------------------------------------------------------ driving (keyboard only)
-  await until("s.state.phase === 'jog'");
-  await bannerSays("JOG");
-  assert.equal(await page.textContent(".banner-word"), "READY");
-  assert.equal(await page.$(".dpad, .pad-btn, [data-action=main], [data-action=undo]"), null, "no D-pad and no buttons under the step sizes");
-  assert.match(await page.textContent("#key-hints"), /done/);
-  ok("after the setup it goes straight into a jog: banner READY, no D-pad, a line of key hints");
+  // ------------------------------------------------------------ connected: paused at the start
+  const dbg = () => state("s.state.debug && { status: s.state.debug.status, cursor: s.state.debug.cursor }");
+  const pausedAt = (cursor) => until(`s.state.debug && s.state.debug.status === 'paused' && s.state.debug.cursor === ${cursor} && s.state.phase === 'paused'`, 30000);
+  const atStart = () => until("s.state.debug === null && s.state.phase === 'ready'");
+  const codeIs = (lines) => until(`JSON.stringify(s.code('steps')) === ${JSON.stringify(JSON.stringify(lines))}`, 10000);
+  const codeShown = () => page.$$eval(".cl[data-line]:not(.end) .src", (els) => els.map((e) => e.textContent));
+  const shownIs = (lines) => page.waitForFunction((want) => [...document.querySelectorAll(".cl[data-line]:not(.end) .src")].map((e) => e.textContent).join("\n") === want, lines.join("\n"), { timeout: 10000 });
+  const readoutSays = (re) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector("#readout").textContent), re.source, { timeout: 10000 });
+  const AT_START = /^0 mm forward · 0 mm sideways · facing straight ahead$/;
+  // The banner and the code panel must name the same line.
+  async function sameLineNumber() {
+    await page.waitForFunction(() => {
+      const m = /line (\d+)/.exec(document.querySelector(".banner-message").textContent);
+      const cursor = document.querySelector(".cl.cursor:not(.end) .ln");
+      return m && cursor && m[1] === cursor.textContent;
+    }, null, { timeout: 10000 });
+    return Number(await page.textContent(".cl.cursor .ln"));
+  }
 
+  await pausedAt(0);
+  await bannerSays("DRIVE");
+  assert.equal(await page.textContent(".banner-word"), "DRIVE");
+  assert.equal(await state("s.code('steps').length"), 0);
+  assert.ok(await page.isVisible(".cl.end.cursor"), "the end row is where the moves will go");
+  assert.match(await page.textContent(".code-empty"), /Drive with the arrow keys/);
+  assert.equal(await page.$(".dpad, .pad-btn, .chip, #attempts, [data-action=add-line], [data-action=clear-all]"), null, "no D-pad, no attempts, no + line");
+  assert.match(await page.textContent("#key-hints"), /drive/);
+  assert.ok(await page.isDisabled("[data-action=stop]"), "Stop is off: nothing moves");
+  ok("connected: paused at the start of an empty program, banner DRIVE, the end row waits for moves");
+  await shot("06-connected-empty");
+
+  // ------------------------------------------------------------ driving writes the code
   await page.keyboard.press("ArrowUp");
   await idle();
+  assert.equal(await state("s.code('steps').length"), 1, "the first press drives at once and writes a line");
   await page.keyboard.press("ArrowUp");
   await idle();
   await page.keyboard.press("]"); // 10 mm -> 25 mm · 5°
@@ -182,62 +235,58 @@ try {
   await idle();
   await page.keyboard.press("ArrowLeft"); // turn -15°
   await idle();
-  let moves = await state("s.state.jog.moves.map((m) => m[0] + ' ' + (m[0] === 'F' ? m[1] : Math.round(m[1])))");
-  assert.deepEqual(moves, ["F 10", "F 10", "T 5", "F 50", "T -10"]);
-  assert.match(await page.textContent("#readout"), /mm forward .* facing \d+° left/);
-  assert.ok(await page.isDisabled("[data-action=run]"), "Run is off while driving a new attempt");
-  assert.ok(await page.isEnabled("[data-action=stop]"), "Stop is on while driving");
-  ok("jog: the arrow keys drive, [ ] and the step buttons change the step; Run is off, Stop is on");
-  await shot("06-driving");
+  const drivenFull = ["robot.straight(20)", "robot.turn(5, absolute=True)", "robot.straight(50)", "robot.turn(-10, absolute=True)"];
+  await codeIs(drivenFull);
+  await shownIs(drivenFull);
+  assert.ok(await page.$(".cl .tok-method"), "the code is highlighted");
+  assert.ok(await page.$(".cl .num-tok"), "its numbers are tokens to click");
+  assert.ok(await page.isVisible(".cl.end.cursor"));
+  await readoutSays(/mm forward .* facing 10° left/);
+  assert.notEqual(await page.getAttribute(".map-code", "points"), "0.0,-0.0", "the code's path is on the map");
+  assert.ok(await page.isDisabled("[data-action=stop]"), "Stop is off once the moves have landed");
+  assert.equal(await page.getAttribute("[data-action=run]", "title"), "Run from the launch spot (Enter)");
+  ok("the arrow keys drive and every move is written as code at once; [ ] and the step buttons change the step");
+  await shot("07-driving");
 
   await page.keyboard.press("u");
   await idle();
-  moves = await state("s.state.jog.moves.length");
-  assert.equal(moves, 4);
-  ok("undo (u) takes the last move back");
+  const driven = drivenFull.slice(0, 3);
+  await codeIs(driven);
+  ok("undo (u) takes the last move back out of the code");
 
   await page.keyboard.press("#");
   await page.waitForSelector("dialog[open] input");
   await page.keyboard.type("at the bridge");
   await page.keyboard.press("Enter");
   await page.waitForSelector("dialog[open]", { state: "detached" });
-  await until("s.state.jog.moves.length === 5", 3000).catch(() => null);
-  assert.deepEqual(await state("[s.state.jog.moves.at(-1), s.state.message]"), [["#", "at the bridge"], "Note added: # at the bridge"]);
-  ok("a note (#) goes into the moves");
+  driven.push("# at the bridge");
+  await codeIs(driven);
+  await shownIs(driven);
+  ok("a note (#) goes into the code where the robot is");
 
-  const codeShown = () => page.$$eval(".cl[data-line]:not(.end) .src", (els) => els.map((e) => e.textContent));
-  await page.keyboard.press("Enter"); // Done
-  await until("s.state.attempts.length === 1 && s.state.phase === 'ready'");
-  await page.waitForSelector(".code-title:has-text('Attempt A')");
-  const driven = ["robot.straight(20)", "robot.turn(5, absolute=True)", "robot.straight(50)", "# at the bridge"];
-  await page.waitForFunction((want) => [...document.querySelectorAll(".cl[data-line]:not(.end) .src")].map((e) => e.textContent).join("\n") === want, driven.join("\n"));
-  assert.deepEqual(await codeShown(), driven);
-  assert.ok(await page.$(".cl .tok-method"), "the code is highlighted");
-  ok("Done (Enter): the step code shown is what was driven, highlighted");
-  await shot("07-code-after-done");
-
+  // ------------------------------------------------------------ Run from the end: from the top
   // Slow the pretend robot down for this run, so the screenshots catch it driving.
   await page.evaluate(() => (window.__runforge.hub._scale = 10));
-  await page.keyboard.press("Enter"); // Run
+  await page.keyboard.press("Enter");
   await page.waitForSelector(".cl.current", { timeout: 30000 });
   await bannerSays("DRIVING");
   assert.ok(await page.isEnabled("[data-action=stop]"));
+  assert.ok(await page.$("[data-action=stop].armed"), "Stop is live while the robot moves");
+  assert.match(await page.textContent("#key-hints"), /stop the robot now/);
   await shot("08-test-run");
   await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
   await until("s.state.callout === 'DONE' && s.state.debug && s.state.debug.status === 'finished'", 60000);
   await bannerSays("DONE");
-  assert.equal(await state("s.state.attempts[0].runs.steps"), 1);
-  await page.waitForSelector(".chip[data-letter=A] .chip-runs");
-  assert.equal(await page.textContent(".chip[data-letter=A] .chip-runs"), "×1");
   assert.equal(await page.textContent(".banner-word"), "DONE");
-  assert.ok(await page.isVisible(".cl.end.cursor"), "an end row where jogged moves will go");
+  assert.ok(await page.isVisible(".cl.end.cursor"), "an end row where new moves will go");
   assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 4);
-  ok("Run (Enter): the banner reaches DONE, every line is marked run, the end row shows, run count 1");
+  ok("Enter at the end runs from the top to DONE, every line is ticked, the end row shows");
   await shot("09-run-done");
 
   // ------------------------------------------------------------ copy
   await page.keyboard.press("c");
   await page.waitForSelector("dialog.copy-dialog[open]");
+  assert.equal(await page.textContent("dialog.copy-dialog h2"), "Copy the code");
   let preview = await page.textContent(".code-preview");
   assert.match(preview, /^robot\./);
   assert.match(preview, /robot\.straight\(20\)/);
@@ -260,56 +309,87 @@ try {
   await page.click("[data-file='run_A.py']");
   assert.match(await page.textContent(".code-preview"), /def run_A\(bot\):/);
   assert.ok(await page.isVisible("[data-action=download-all]"));
-  ok("copy \"starter kit\": three files, each with copy and download, and download all three");
+  assert.doesNotMatch(await page.textContent("dialog.copy-dialog"), /attempt/i);
+  ok("copy \"starter kit\": three files (the run is run_A.py), each with copy and download, and download all three");
   await shot("12-copy-starter");
   await page.keyboard.press("Escape");
   await page.waitForSelector("dialog[open]", { state: "detached" });
   assert.equal(await page.$$eval("[data-action=copy], [data-action=run]", (els) => els.length), 2, "one Copy and one Run on the screen");
 
-  // ------------------------------------------------------------ the debugger
-  const dbg = () => state("s.state.debug && { status: s.state.debug.status, cursor: s.state.debug.cursor }");
-  const pausedAt = (cursor) => until(`s.state.debug && s.state.debug.status === 'paused' && s.state.debug.cursor === ${cursor} && s.state.phase === 'paused'`, 30000);
-  const codeIs = (lines) => until(`JSON.stringify(s.code('steps')) === ${JSON.stringify(JSON.stringify(lines))}`, 10000);
-
-  await page.keyboard.press("r"); // back to start
-  await until("s.state.debug === null && s.state.phase === 'ready'");
+  // ------------------------------------------------------------ Back to start resets the map
+  await page.keyboard.press("r");
+  await atStart();
   await page.waitForSelector("[data-action=restart]:disabled");
-  ok("Back to start (r): nothing is loaded any more");
+  await readoutSays(AT_START);
+  assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 0, "no line is ticked");
+  assert.ok(await page.isVisible(".cl[data-line='0'].cursor"), "the cursor is on line 1");
+  assert.match(await page.textContent(".banner-message"), /launch spot/);
+  ok("Back to start (r): the map robot is on START facing ahead, no ticks, cursor on line 1, the banner says where the robot goes");
+  await shot("13-back-to-start");
 
-  await page.keyboard.press(" "); // Step
+  // ------------------------------------------------------------ Step
+  await page.keyboard.press(" ");
   await pausedAt(1);
   await bannerSays("PAUSED");
   await page.waitForSelector(".cl[data-line='1'].cursor");
   assert.ok(await page.isVisible(".cl[data-line='0'].ran"));
-  await page.waitForFunction(() => /^20 mm forward/.test(document.querySelector("#readout").textContent));
+  await readoutSays(/^20 mm forward/);
   assert.match(await page.textContent("[data-action=run]"), /Continue/);
-  ok("Step (Space): line 1 runs, the cursor is on line 2, the map robot is 20 mm forward");
+  ok("Step (Space): line 1 runs, the cursor is on line 2, the map robot is 20 mm forward, Run says Continue");
   await page.keyboard.press(" ");
   await pausedAt(2);
-  await page.waitForFunction(() => /facing 5° right/.test(document.querySelector("#readout").textContent));
+  await readoutSays(/facing 5° right/);
+  assert.equal(await sameLineNumber(), 3);
   ok("Step again: the cursor moves one line, the robot turns on the map");
 
-  // a breakpoint stops Run before its line
+  // a nudge at a pause: the banner and the panel name the same line
+  await page.keyboard.press("2"); // 10 mm
+  await page.keyboard.press("ArrowUp");
+  await idle();
+  await codeIs(["robot.straight(20)", "robot.turn(5, absolute=True)", "robot.straight(10)", "robot.straight(50)", "# at the bridge"]);
+  assert.equal((await dbg()).cursor, 3);
+  assert.equal(await sameLineNumber(), 4);
+  ok("a nudge at a pause: the new line goes in, and the banner and the panel both say line 4");
+  await page.keyboard.press("u");
+  await idle();
+  await codeIs(driven);
+  assert.equal(await sameLineNumber(), 3);
+
+  // a mouse click must not leave the focus on a button: Enter after clicking Step runs
   await page.keyboard.press("r");
-  await until("s.state.debug === null && s.state.phase === 'ready'");
+  await atStart();
+  await page.click("[data-action=step]");
+  assert.ok(await page.evaluate(() => document.activeElement === document.body), "the Step button didn't keep the focus");
+  await pausedAt(1);
+  await page.keyboard.press("Enter");
+  await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
+  ok("click Step with the mouse, then Enter: Enter runs on (the click left no focus on the button)");
+
+  // ------------------------------------------------------------ a breakpoint
+  await page.keyboard.press("r");
+  await atStart();
   await page.click(".cl[data-line='1'] .gutter");
+  assert.ok(await page.evaluate(() => !document.activeElement.closest(".gutter")), "the clicked line number doesn't keep the focus");
+  assert.ok(await page.evaluate(() => document.activeElement === document.body));
   assert.deepEqual(await state("s.breaks('steps')"), [1]);
   await page.waitForSelector(".cl[data-line='1'].bp");
   await page.keyboard.press("Enter");
   await pausedAt(1);
-  ok("a breakpoint (click the line number) stops Run before its line");
+  assert.deepEqual(await state("s.breaks('steps')"), [1], "Enter ran the code, it didn't press the line number again");
+  ok("a breakpoint (click the line number) stops Run before its line; the click leaves no focus behind");
   await shot("18-paused-at-breakpoint");
 
-  // intercept: at the pause, two arrow presses change the code
-  await page.keyboard.press("2"); // 10 mm
+  // intercept: at the pause, two arrow presses change the line before
   await page.keyboard.press("ArrowUp");
   await codeIs(["robot.straight(30)", "robot.turn(5, absolute=True)", "robot.straight(50)", "# at the bridge"]);
   await page.keyboard.press("ArrowUp");
   await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(50)", "# at the bridge"]);
+  await idle();
   await page.waitForFunction(() => document.querySelector(".cl[data-line='0'] .src").textContent === "robot.straight(40)");
   assert.ok(await page.isVisible(".cl[data-line='0'].added"), "the changed line is marked");
   assert.equal((await dbg()).cursor, 1);
-  ok("intercept: paused after straight(20), two 10 mm presses make it straight(40)");
+  assert.equal(await sameLineNumber(), 2);
+  ok("intercept: paused after straight(20), two 10 mm presses make it straight(40); banner and panel say line 2");
   await shot("19-intercept");
 
   await page.keyboard.press("Enter"); // Continue
@@ -318,74 +398,90 @@ try {
   assert.ok(await page.isVisible(".cl.end.cursor"));
   ok("Continue (Enter) runs the rest to DONE");
 
-  // Back to start, then edit a number: the code and the map path change
+  // ------------------------------------------------------------ changing numbers
   await page.keyboard.press("r");
-  await until("s.state.debug === null && s.state.phase === 'ready'");
+  await atStart();
   await page.click(".cl[data-line='1'] .gutter"); // breakpoint off again
   assert.deepEqual(await state("s.breaks('steps')"), []);
-  const pathBefore = await page.getAttribute(".map-code", "points");
-  await page.click(".cl[data-line='2'] .src");
-  await page.waitForSelector(".line-input");
-  await page.fill(".line-input", "robot.straight(80)");
+  let pathBefore = await page.getAttribute(".map-code", "points");
+  await page.click(".cl[data-line='2'] .num-tok");
+  await page.waitForSelector(".num-field");
+  assert.equal(await page.inputValue(".num-field"), "50");
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("80");
   await page.keyboard.press("Enter");
   await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge"]);
-  await page.waitForSelector(".line-input", { state: "detached" });
+  await page.waitForSelector(".num-field", { state: "detached" });
   await page.waitForFunction((before) => document.querySelector(".map-code").getAttribute("points") !== before, pathBefore);
-  assert.ok(await page.isVisible(".edited-tag"), "the code says it was edited");
-  ok("edit a line: straight(50) -> straight(80), the map path redraws, 'edited' shows");
-  await shot("20-edited");
+  ok("click a number and type: straight(50) -> straight(80), the map path redraws");
+  await shot("20-number-typed");
 
-  // a bad edit shows the error and is not kept
-  await page.keyboard.press("e"); // the selected line (3)
-  await page.waitForSelector(".line-input");
-  await page.fill(".line-input", "robot.straight(fast)");
-  await page.waitForFunction(() => document.querySelector(".line-error")?.textContent.trim().length > 0);
+  // e on the selected line, Up / Down by the step size (10 mm), Tab to the next number
+  pathBefore = await page.getAttribute(".map-code", "points");
+  await page.keyboard.press("e");
+  await page.waitForSelector(".cl[data-line='2'] .num-field");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.inputValue(".num-field"), "90");
+  assert.equal(await state("s.code('steps')[2]"), "robot.straight(80)", "Up / Down change the field, not the code");
+  await shot("21-number-nudge");
   await page.keyboard.press("Enter");
-  assert.ok(await page.isVisible(".line-input"), "the editor stays open");
-  const why = (await page.textContent(".line-error")).trim();
-  await shot("21-bad-edit");
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(90)", "# at the bridge"]);
+  await page.waitForFunction((before) => document.querySelector(".map-code").getAttribute("points") !== before, pathBefore);
+  await page.keyboard.press("Escape"); // let go of the selected line
+  await page.click(".cl[data-line='1'] .num-tok");
+  await page.keyboard.press("ArrowUp"); // 5°
+  assert.equal(await page.inputValue(".num-field"), "10");
   await page.keyboard.press("Escape");
-  await page.waitForSelector(".line-input", { state: "detached" });
-  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge"]);
-  ok(`a bad edit shows the session's words ("${why}") and is not kept`);
+  await page.waitForSelector(".num-field", { state: "detached" });
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(90)", "# at the bridge"]);
+  ok("e opens the selected line's number; Up / Down step it by the step size (10 mm, 5°); Enter keeps it, Esc puts it back");
 
-  // add a line at the end, then delete it
-  await page.click("[data-action=add-line]");
-  await page.fill(".line-input", "wait(500)");
+  // a bad number shows the error and is not kept
+  await page.click(".cl[data-line='2'] .num-tok");
+  await page.waitForSelector(".num-field");
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type("2.5");
   await page.keyboard.press("Enter");
-  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge", "wait(500)"]);
-  await page.hover(".cl[data-line='4']");
-  await page.click(".cl[data-line='4'] [data-action=delete-line]");
-  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge"]);
-  ok("+ line adds wait(500) at the end; × deletes it");
+  await page.waitForFunction(() => document.querySelector(".cl[data-line='2'] .line-error")?.textContent.trim().length > 0);
+  assert.ok(await page.isVisible(".num-field"), "the field stays open");
+  const why = (await page.textContent(".cl[data-line='2'] .line-error")).trim();
+  await shot("22-bad-number");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".num-field", { state: "detached" });
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(90)", "# at the bridge"]);
+  ok(`a bad number shows the session's words ("${why}") under the line and is not kept`);
 
-  // Stop while a line is moving
+  // delete a line
+  await page.hover(".cl[data-line='3']");
+  await page.click(".cl[data-line='3'] [data-action=delete-line]");
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(90)"]);
+  ok("× deletes a line");
+
+  // ------------------------------------------------------------ Stop mid-run
   await page.evaluate(() => (window.__runforge.hub._scale = 10));
   await page.keyboard.press("Enter");
-  await page.waitForSelector(".cl.current", { timeout: 30000 });
-  await page.click(".cl[data-line='3'] .src");
-  await page.waitForSelector(".cl[data-line='3'] .line-error");
-  assert.ok(!(await page.$(".line-input")), "no editor opens while a line is moving");
-  const refused = (await page.textContent(".cl[data-line='3'] .line-error")).trim();
+  await page.waitForSelector(".cl[data-line='1'].current", { timeout: 30000 });
+  await page.click(".cl[data-line='2'] .num-tok");
+  await page.waitForSelector(".cl[data-line='2'] .line-error");
+  assert.ok(!(await page.$(".num-field")), "no number field opens while a line is moving");
   await page.keyboard.press("x");
   await until("s.state.debug === null", 15000);
   await bannerSays("STOPPED");
   await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
-  ok(`an edit while a line moves is refused in the session's words ("${refused}"); Stop (x) stops it and the code is no longer loaded`);
-
-  // Back to what was driven
-  await page.click("[data-action=revert]");
-  await page.waitForSelector("dialog[open]");
-  await page.click("dialog[open] .btn.danger");
-  await codeIs(driven);
-  assert.ok(await page.isHidden(".edited-tag"));
-  ok("Back to what was driven: the edits are thrown away after a confirm");
+  assert.match(await page.textContent(".banner-message"), /launch spot/);
+  await readoutSays(AT_START);
+  assert.ok(await page.isDisabled("[data-action=stop]"));
+  ok("Stop (x) mid-run: STOPPED, the banner says to put the robot back on the launch spot, the map robot is on START");
+  await shot("23-stopped");
 
   // ------------------------------------------------------------ settings: arcs on and off
   assert.ok(!(await page.isVisible(".code-tabs")), "no arc tab while arcs are off");
   await page.click("[data-action=settings]");
   await page.waitForSelector("dialog.settings[open]");
-  await shot("13-settings");
+  assert.match(await page.textContent("dialog.settings"), /Forget this setup/);
+  await shot("14-settings");
   await page.click(".switch-row");
   await page.click("[data-action=settings-close]");
   await page.waitForSelector("dialog[open]", { state: "detached" });
@@ -394,14 +490,16 @@ try {
   ok("turning arcs on shows the arc tab");
   await page.keyboard.press("a");
   await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
-  await shot("14-arcs-on");
+  assert.equal(await page.$(".cl .num-tok, .cl [data-action=delete-line]"), null, "nothing to change in the arcs");
+  await shot("15-arcs-on");
   await page.keyboard.press("s");
+  await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
   await page.click("[data-action=settings]");
   await page.click(".switch-row");
   await page.click("[data-action=settings-close]");
   assert.equal((await saved()).arcs, false);
   assert.ok(!(await page.isVisible(".code-tabs")));
-  ok("turning arcs off hides them again");
+  ok("the arcs can't be changed; turning arcs off hides them again");
 
   // ------------------------------------------------------------ settings: export, import
   await page.click("[data-action=settings]");
@@ -435,19 +533,23 @@ try {
   ok("messages from the hub show in a small panel that can be dismissed");
 
   // ------------------------------------------------------------ reload
+  const program = ["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(90)"];
   await page.reload();
-  await page.waitForSelector(".chip[data-letter=A]");
+  await page.waitForSelector(".cl[data-line='2'] .num-tok");
   assert.ok(await page.isHidden("#onboarding"));
   assert.equal(await page.getAttribute("#brand", "data-team"), "Imported Team");
-  const runs = await state("s.state.attempts[0].runs.steps");
-  assert.ok(runs >= 1);
-  assert.equal(await page.textContent(".chip[data-letter=A] .chip-runs"), `×${runs}`);
+  await codeIs(program);
+  await shownIs(program);
   await bannerSays("CONNECT");
-  ok("after a reload the setup and the attempts are still there");
+  ok("after a reload the setup and the program are still there");
+
+  await page.click("[data-action=connect]");
+  await pausedAt(0);
+  await bannerSays("READY");
+  await readoutSays(AT_START);
+  ok("Connect lands paused at line 1, banner READY");
 
   // ------------------------------------------------------------ motor keys
-  await page.click("[data-action=connect]");
-  await until("s.state.phase === 'jog'");
   await page.keyboard.press("m");
   await page.waitForSelector("#controls[data-keys=motor]");
   await bannerSays("MOTOR");
@@ -457,13 +559,14 @@ try {
   assert.equal(await state("s.state.motor"), "C");
   await page.keyboard.press("ArrowUp");
   await idle();
-  const motorMove = await state("s.state.jog.moves.at(-1)");
-  assert.equal(motorMove[0], "M");
-  assert.equal(motorMove[1], "C");
-  ok("motor keys: amber mode, ← → pick a motor, ↑ nudges it");
-  await shot("15-motor-keys");
+  await until("s.code('steps', { robot: 'robot', C: 'right_arm', D: 'left_arm', gears: 'set_gears' }).some((l) => l.startsWith('right_arm.run_angle('))");
+  ok("motor keys: amber mode, ← → pick a motor, ↑ moves it and writes a run_angle line");
+  await shot("16-motor-keys");
   await page.keyboard.press("m");
   await page.waitForSelector("#controls[data-keys=drive]");
+  await page.keyboard.press("u");
+  await idle();
+  await codeIs(program);
 
   // ------------------------------------------------------------ lost and found
   await page.evaluate(() => window.__runforge.hub.drop());
@@ -472,20 +575,19 @@ try {
   assert.ok(await page.isVisible("[data-action=reconnect]"));
   assert.equal(await page.getAttribute("#banner", "data-tone"), "red");
   ok("the hub dropping shows LOST in red with a Reconnect button");
-  await shot("16-lost");
+  await shot("17-lost");
   await page.click("[data-action=reconnect]");
-  await until("s.state.phase === 'jog'");
-  await bannerSays("JOG");
-  ok("Reconnect recovers and starts a new attempt");
-  const before = { setup: await saved(), attempts: await savedAttempts() };
+  await pausedAt(0);
+  await codeIs(program);
+  ok("Reconnect lands paused at line 1 again; the code is kept");
 
   // ------------------------------------------------------------ dark and light
   for (const theme of ["dark", "light"]) {
     await page.evaluate((t) => localStorage.setItem("runforge-theme", t), theme);
     await page.reload();
-    await page.waitForSelector(".chip[data-letter=A]");
+    await page.waitForSelector(".cl[data-line='2'] .num-tok");
     assert.equal(await page.getAttribute("html", "data-theme"), theme);
-    await shot(`22-theme-set-${theme}`);
+    await shot(`24-theme-set-${theme}`);
   }
   await page.click("[data-action=settings]");
   await page.click("[data-theme-choice=dark]");
@@ -496,22 +598,36 @@ try {
   await page.click("[data-action=settings-close]");
   ok("dark and light themes: saved as runforge-theme, set on <html>, switchable in the settings");
 
+  // ------------------------------------------------------------ Start over
+  await page.click("[data-action=connect]");
+  await pausedAt(0);
+  await page.keyboard.press("n");
+  await page.waitForSelector("dialog[open]");
+  assert.match(await page.textContent("dialog[open]"), /Start over\?[\s\S]*This empties the code\./);
+  await shot("25-start-over-confirm");
+  await page.click("dialog[open] .btn.danger");
+  await codeIs([]);
+  await atStart();
+  await page.waitForSelector(".code-empty:not([hidden])");
+  await readoutSays(AT_START);
+  assert.equal(await savedProgram().then((p) => JSON.parse(p).lines.length), 0);
+  ok("Start over (n): after a confirm the code is empty, the map robot is on START");
+  const before = { setup: await saved(), program: await savedProgram() };
+
   // ------------------------------------------------------------ ?demo
   const demo = await context.newPage();
   demo.on("pageerror", (e) => pageErrors.push(e.message));
   await demo.goto(BASE + "?demo=fast");
-  await demo.waitForFunction(() => window.__runforge && window.__runforge.session.state.phase === "jog", null, { timeout: 15000 });
+  await demo.waitForFunction(() => window.__runforge && window.__runforge.session.state.phase === "paused", null, { timeout: 15000 });
   assert.ok(await demo.isHidden("#onboarding"));
   await demo.keyboard.press("ArrowUp");
-  await demo.waitForFunction(() => window.__runforge.session.state.jog.moves.length === 1);
-  await demo.keyboard.press("Enter");
-  await demo.waitForFunction(() => window.__runforge.session.state.attempts.length === 1);
+  await demo.waitForFunction(() => window.__runforge.session.code("steps").length === 1);
   page = demo;
-  await shot("17-demo");
+  await shot("26-demo");
   page = (await context.pages())[0];
   assert.deepEqual(await saved(), before.setup);
-  assert.deepEqual(await savedAttempts(), before.attempts);
-  ok("?demo goes straight to driving and doesn't touch the saved setup or attempts");
+  assert.equal(await savedProgram(), before.program);
+  ok("?demo goes straight to driving and doesn't touch the saved setup or program");
 
   assert.deepEqual(pageErrors, [], "no errors on the page");
   ok("no errors on the page");

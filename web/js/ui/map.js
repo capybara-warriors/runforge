@@ -25,13 +25,11 @@ export class MapView {
     this.svg = svg("svg", { class: "map-svg", role: "img", "aria-label": "Map of where the robot drove", preserveAspectRatio: "xMidYMid meet" });
     this.grid = svg("g", { class: "map-grid" });
     this.launch = svg("g", { class: "map-launch" });
-    this.ghosts = svg("g", { class: "map-ghosts" });
-    this.trail = svg("polyline", { class: "map-trail", fill: "none" });
     this.arc = svg("polyline", { class: "map-arc", fill: "none" });
     this.code = svg("polyline", { class: "map-code", fill: "none" });
     this.pins = svg("g", { class: "map-pins" });
     this.robot = svg("g", { class: "map-robot" });
-    this.svg.append(this.grid, this.launch, this.ghosts, this.trail, this.arc, this.code, this.robot, this.pins); // pins on top: the robot often sits on one
+    this.svg.append(this.grid, this.launch, this.arc, this.code, this.robot, this.pins); // pins on top: the robot often sits on one
     this.scaleBar = h("div", { class: "map-scale", "aria-hidden": "true" }, h("div", { class: "map-scale-bar" }), h("span", {}, "100 mm"));
     this.legend = h("div", { class: "map-legend", "aria-hidden": "true" });
     root.append(this.svg, this.scaleBar, this.legend);
@@ -41,17 +39,14 @@ export class MapView {
 
   // What to draw:
   //   config      the setup (robot size)
-  //   pose        [x, y, heading] of the robot marker
-  //   trail       [[x, y], ...] what was driven (light, dotted)
+  //   pose        [x, y, heading] of the robot marker (where the code has got to)
   //   codePath    [[x, y], ...] where the code goes (solid blue)
   //   arcPath     [[x, y], ...] or null: the smooth-arc code's path
-  //   ghosts      [{letter, path}] other attempts, faint
   //   pins        [{number, name, pose}] must-hit spots
-  //   fitKey      a value that changes when the view should start over (another attempt)
+  //   fitKey      a value that changes when the view should start over (the code emptied)
   //   legend      [{kind, text}] what the lines mean
-  update({ config, pose, trail, codePath, arcPath, ghosts, pins, fitKey, legend }) {
+  update({ config, pose, codePath, arcPath, pins, fitKey, legend }) {
     this._drawRobot(config);
-    this.trail.setAttribute("points", pointsAttr(trail || []));
     this.code.setAttribute("points", pointsAttr(codePath || []));
     this.arc.setAttribute("points", pointsAttr(arcPath || []));
     this.arc.style.display = arcPath && arcPath.length > 1 ? "" : "none";
@@ -60,15 +55,13 @@ export class MapView {
     this.robot.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) rotate(${heading.toFixed(1)}deg)`;
 
     // Everything that should be in view.
-    const pts = [[0, 0], [x, y], ...(trail || []), ...(codePath || []), ...(arcPath || []), ...(pins || []).map((p) => p.pose)];
-    for (const g of ghosts || []) pts.push(...g.path);
+    const pts = [[0, 0], [x, y], ...(codePath || []), ...(arcPath || []), ...(pins || []).map((p) => p.pose)];
     const reach = this.robotReach;
     const box = bounds(pts.map(toScreen), reach);
     if (fitKey !== this.fitKey || !this.view || !inside(box, this.view, EDGE)) {
       this.fitKey = fitKey;
       this._fit(box);
     }
-    this._drawGhosts(ghosts || []);
     this._drawPins(pins || []);
     this._drawLegend(legend || []);
   }
@@ -89,7 +82,6 @@ export class MapView {
     // Labels and pins keep about the same size on screen however far the map zooms out.
     this.unit = Math.max(1, Math.max(this.view[2], this.view[3]) / 800);
     this.svg.style.setProperty("--u", this.unit.toFixed(3));
-    this._ghostKey = null;
     this._pinsKey = null;
     this._drawGrid();
     this._placeScale();
@@ -146,21 +138,6 @@ export class MapView {
     this.launch.replaceChildren(
       svg("rect", { class: "launch-box", x: -track / 2 - tyre / 2 - 6, y: front - 6, width: track + tyre + 12, height: back - front + 12, rx: 10 }),
       svg("text", { class: "launch-label", x: 0, y: back + 34, "text-anchor": "middle" }, "START"),
-    );
-  }
-
-  _drawGhosts(ghosts) {
-    const key = ghosts.map((g) => g.letter + ":" + g.path.length + ":" + (g.path.at(-1) || []).join(",")).join("|");
-    if (key === this._ghostKey) return;
-    this._ghostKey = key;
-    this.ghosts.replaceChildren(
-      ...ghosts.flatMap((g) => {
-        const end = toScreen(g.path.at(-1) || [0, 0]);
-        return [
-          svg("polyline", { class: "ghost-path", fill: "none", points: pointsAttr(g.path) }),
-          svg("text", { class: "ghost-label", x: end[0] + 10 * (this.unit || 1), y: end[1] - 10 * (this.unit || 1) }, g.letter),
-        ];
-      }),
     );
   }
 

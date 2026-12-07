@@ -132,35 +132,31 @@ export class FakeHub extends HubBase {
   async _play(program, source) {
     if (!(await this._pause(program, 50))) return; // the hub takes a moment to start
     const marker = source.split("\n", 1)[0].trim();
-    if (marker.startsWith("# runforge:jog")) await this._jog(program, source, "JOG READY");
-    else if (marker.startsWith("# runforge:debug")) await this._jog(program, source, "DEBUG READY");
+    if (marker.startsWith("# runforge:debug")) await this._drive(program);
     else if (marker.startsWith("# runforge:setup")) await this._setup(program);
     else await this._pause(program, 200); // some other program: it prints nothing and ends
     this._end(program);
   }
 
-  // --- # runforge:jog and # runforge:debug ----------------------------------------
+  // --- # runforge:debug -----------------------------------------------------------
 
   // A perfect robot, except that the gyro never lands on whole degrees. Prints what
-  // the real jog program prints, in the same number format. The debug program is the
-  // jog program with more commands (one per kind of code line), so both are played
-  // here; a move takes about as long as it would on a robot at the speed last set.
-  async _jog(program, source, ready) {
-    const debug = ready === "DEBUG READY";
-    let speed = debug ? [350, 350] : [150, 90]; // mm/s and deg/s, as the S command sets them
+  // the real program prints, in the same number format; a move takes about as long as
+  // it would on a robot at the speed last set.
+  async _drive(program) {
+    let speed = [350, 350]; // mm/s and deg/s, as the S command sets them
     const took = (amount, per) => Math.min(1500, Math.max(100, (Math.abs(amount) / per) * 1000));
     let distance = 0;
     let heading = 0;
-    const gear = gearsFromSource(source); // motor turns per arm turn, C and D
+    const gear = { C: 1, D: 1 }; // motor turns per arm turn
     const motor = { C: 0, D: 0 }; // motor degrees
     const zero = { C: 0, D: 0 }; // the motor angle where the arm reads 0
-    const spinning = {}; // port -> [arm degrees per second, since when (ms)]
     let battery = 7850;
 
     this._say(program, "CALIBRATING");
     if (!(await this._pause(program, 1200))) return;
     this._say(program, "BAT 7900");
-    this._say(program, ready);
+    this._say(program, "DEBUG READY");
 
     for (;;) {
       const line = await this._nextLine(program);
@@ -183,12 +179,6 @@ export class FakeHub extends HubBase {
         this._say(program, "DONE");
         return;
       }
-      // Motors left spinning (M C 300) kept turning while we waited.
-      const now = Date.now();
-      for (const [port, [speed, since]] of Object.entries(spinning)) {
-        motor[port] += speed * gear[port] * ((now - since) / 1000);
-        spinning[port] = [speed, now];
-      }
       const port = cmd[1];
       const isArm = port === "C" || port === "D";
       if (cmd[0] === "F") {
@@ -210,10 +200,6 @@ export class FakeHub extends HubBase {
           gear[p] = ratio(gearsFromText(text || "-"));
           zero[p] = motor[p] - 77 * gear[p];
         }
-      } else if (cmd[0] === "M" && isArm) {
-        const speed = Math.trunc(Number(cmd[2]) || 0);
-        if (speed) spinning[port] = [speed, now];
-        else delete spinning[port];
       } else if (cmd[0] === "A" && isArm) {
         motor[port] += (Number(cmd[3]) || 0) * gear[port];
       } else if (cmd[0] === "G" && isArm) {
@@ -406,41 +392,6 @@ function ratio(gears) {
 function gearsFromText(text) {
   if (text === "-") return null;
   return text.split("/").map((train) => train.split(",").map(Number));
-}
-
-// The jog program puts the gears on with a line like
-//   _set_gears(left=[12, 36], right=[[12, 28], [12, 20]])
-// Right is motor C, left is motor D. No such line = no gears.
-function gearsFromSource(source) {
-  const gear = { C: 1, D: 1 };
-  const call = /^[ \t]*_set_gears\(([^#\n]*)/m.exec(source);
-  if (!call) return gear;
-  for (const [side, port] of [
-    ["left", "D"],
-    ["right", "C"],
-  ]) {
-    const at = new RegExp(`\\b${side}\\s*=\\s*`).exec(call[1]);
-    if (!at) continue;
-    const list = bracketed(call[1], at.index + at[0].length);
-    if (!list) continue;
-    try {
-      gear[port] = ratio(JSON.parse(list)); // a Python list of whole numbers is valid JSON
-    } catch {
-      // leave it at 1
-    }
-  }
-  return gear;
-}
-
-// The text of the [...] starting at text[i], brackets inside included; null if none.
-function bracketed(text, i) {
-  if (text[i] !== "[") return null;
-  let depth = 0;
-  for (let j = i; j < text.length; j++) {
-    if (text[j] === "[") depth++;
-    else if (text[j] === "]" && --depth === 0) return text.slice(i, j + 1);
-  }
-  return null;
 }
 
 // The heading equal to target (give or take whole turns) that is nearest to where the

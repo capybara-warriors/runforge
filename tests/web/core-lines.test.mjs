@@ -1,12 +1,13 @@
-// One line of an attempt's code (web/js/core/lines.js): reading it, writing it back,
-// the command the debug program gets for it, and merging two lines into one. The
-// contract is "Code lines" in web/DESIGN.md.
+// One line of the program (web/js/core/lines.js): reading it, writing it back, the
+// command the debug program gets for it, merging two lines into one, changing one of its
+// numbers, and reading the step code back as moves for the arcs. The contract is "Code
+// lines" in web/DESIGN.md.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { INTERNAL_NAMES, namesFromConfig } from "../../web/js/core/codegen.js";
+import { INTERNAL_NAMES, namesFromConfig, stepsCode } from "../../web/js/core/codegen.js";
 import { defaults } from "../../web/js/core/config.js";
-import { displayLine, isCodeLine, mergeLines, parseLine, renderLine, wireCommand } from "../../web/js/core/lines.js";
+import { displayLine, isCodeLine, lineNumbers, mergeLines, movesFromLines, parseLine, renderLine, setLineNumber, wireCommand } from "../../web/js/core/lines.js";
 import { STARTER_NAMES, completeProgram, movesText, starterKit } from "../../web/js/core/programs.js";
 import { compileFile } from "../../web/js/hub/compiler.js";
 
@@ -367,6 +368,87 @@ async function compiles(source, name, label = name) {
     assert.fail(`${label} didn't compile: ${e.message}\n${numbered}`);
   }
 }
+
+describe("changing a number", () => {
+  // the text between start and end is the number, so a screen can put a box exactly there
+  const spans = (text, names) => lineNumbers(text, names).map(({ start, end, value, unit }) => [text.slice(start, end), value, unit]);
+
+  test("lineNumbers: the numbers a kid may change, where they are, and their unit", () => {
+    assert.deepEqual(spans("robot.straight(200)"), [["200", 200, "mm"]]);
+    assert.deepEqual(spans("robot.straight(-35)  # 12 at the wall"), [["-35", -35, "mm"]], "not the number in the note");
+    assert.deepEqual(spans("robot.turn(90, absolute=True)"), [["90", 90, "deg"]]);
+    assert.deepEqual(spans("robot.arc(radius=150, angle=-45)"), [["150", 150, "mm"], ["-45", -45, "deg"]]);
+    assert.deepEqual(spans("left_arm.run_angle(200, 90)  # motor degrees"), [["200", 200, "speed"], ["90", 90, "deg"]]);
+    assert.deepEqual(spans("wait(500)"), [["500", 500, "ms"]]);
+    assert.deepEqual(spans("bot.right_arm.run_angle(300, -15)", TEAM), [["300", 300, "speed"], ["-15", -15, "deg"]]);
+    assert.deepEqual(spans("rover.straight(42)", OTHER), [["42", 42, "mm"]]);
+    for (const none of ["set_gears(left=[12, 36])", "# spot 1", "", "robot.fly(5)"]) assert.deepEqual(lineNumbers(none), [], none);
+  });
+
+  test("setLineNumber: a typed value or a number, written back the standard way with its note", () => {
+    assert.deepEqual(setLineNumber("robot.straight(200)", 0, "250"), { ok: true, line: "robot.straight(250)" });
+    assert.deepEqual(setLineNumber("robot.straight(200)", 0, -40), { ok: true, line: "robot.straight(-40)" });
+    assert.deepEqual(setLineNumber("robot.straight(200)  # keep", 0, " 10 "), { ok: true, line: "robot.straight(10)  # keep" });
+    assert.deepEqual(setLineNumber("robot.turn(90, absolute=True)", 0, "-170"), { ok: true, line: "robot.turn(-170, absolute=True)" });
+    assert.deepEqual(setLineNumber("robot.arc(radius=150, angle=45)", 1, "-90"), { ok: true, line: "robot.arc(radius=150, angle=-90)" });
+    assert.deepEqual(setLineNumber("left_arm.run_angle(200, 90)", 0, "500"), { ok: true, line: "left_arm.run_angle(500, 90)" });
+    assert.deepEqual(setLineNumber("wait(500)", 0, "0"), { ok: true, line: "wait(0)" });
+    assert.deepEqual(setLineNumber("bot.robot.straight(200)", 0, "5", TEAM), { ok: true, line: "bot.robot.straight(5)" });
+  });
+
+  test("setLineNumber refuses in plain words: decimals, words, too big, a 0 radius, a speed of 0, a number that isn't there", () => {
+    const refused = (args, pattern) => {
+      const r = setLineNumber(...args);
+      assert.equal(r.ok, false, JSON.stringify(args));
+      assert.match(r.error, pattern, JSON.stringify(args));
+    };
+    refused(["robot.straight(200)", 0, "33.5"], /whole number.*33/);
+    refused(["robot.straight(200)", 0, "abc"], /isn't a number/);
+    refused(["robot.straight(200)", 0, "1e3"], /isn't a number/);
+    refused(["robot.straight(200)", 0, "99999"], /the most is 5000/);
+    refused(["robot.turn(90)", 0, "4000"], /the most is 3600/);
+    refused(["robot.arc(radius=150, angle=45)", 0, "0"], /radius can't be 0/);
+    refused(["left_arm.run_angle(200, 90)", 0, "0"], /more than 0/);
+    refused(["wait(500)", 0, "-1"], /less than 0/);
+    refused(["robot.straight(200)", 1, "5"], /can't be changed/);
+    refused(["set_gears(left=[12, 36])", 0, "5"], /can't be changed/);
+    refused(["# a note", 0, "5"], /can't be changed/);
+  });
+});
+
+describe("movesFromLines (the arcs are made from the step code)", () => {
+  test("straights, turns and motor moves with the pose after each; # spot notes are the must-hit spots", () => {
+    const { moves, end } = movesFromLines([
+      "robot.straight(200)",
+      "# spot 1: bridge",
+      "robot.turn(90, absolute=True)",
+      "set_gears(left=[12, 36])  # left: lift arm",
+      "left_arm.run_angle(200, 90)",
+      "# just a note",
+      "robot.straight(100)",
+    ]);
+    assert.deepEqual(moves[0], ["F", 200, [200, 0, 0]]);
+    assert.deepEqual(moves[1], ["P", [200, 0, 0], "bridge"]);
+    assert.deepEqual(moves[2], ["T", 90, 0]);
+    assert.deepEqual(moves[3], ["M", "D", 90, [200, 0, 90], 200, { C: null, D: { name: "lift arm", gears: [12, 36] } }]);
+    assert.deepEqual(moves[4], ["#", "just a note"]);
+    assert.equal(moves[5][0], "F");
+    assert.ok(Math.abs(end[0] - 200) < 1e-9 && Math.abs(end[1] - 100) < 1e-9 && end[2] === 90, String(end));
+    assert.deepEqual(movesFromLines([]), { moves: [], end: [0, 0, 0] });
+  });
+
+  test("step code read back as moves writes the same step code (149 fixture paths)", () => {
+    const turn = (l) => l.includes(".turn(");
+    let checked = 0;
+    for (const c of CG.cases) {
+      // two absolute turns in a row come back as one: stepsCode() merges them, as it should
+      if (c.steps.some((l, i) => i && turn(l) && turn(c.steps[i - 1]))) continue;
+      assert.deepEqual(stepsCode(movesFromLines(c.steps).moves), c.steps, c.name);
+      checked++;
+    }
+    assert.ok(checked > 140, String(checked));
+  });
+});
 
 describe("every accepted line still compiles in the copy outputs", () => {
   for (const line of ACCEPTED) assert.ok(parseLine(line).ok, `${line} is accepted`);

@@ -3,8 +3,7 @@
 // robot.
 //
 // Hub programs (each starts with a marker comment, so the pretend hub knows which it got):
-//   # runforge:jog    drive the robot one command at a time (the jog)
-//   # runforge:debug  an attempt's code, one line at a time (run, step, pause, jog)
+//   # runforge:debug  drives the robot one command at a time: a code line or an arrow key
 //   # runforge:setup  the first-run setup: find the motors, wiggle them, calibrate
 // Copy outputs:
 //   movesText()       just the moves, for pasting into a team's own program
@@ -13,8 +12,8 @@
 
 import { INTERNAL_NAMES } from "./codegen.js";
 
-// The jog drives at one calm speed, fast enough not to be boring and slow enough to
-// stop where you want. Test runs drive at mission speed, the way a real run does.
+// The arrow keys drive at one calm speed, fast enough not to be boring and slow enough
+// to stop where you want. Code lines drive at mission speed, the way a real run does.
 export const JOG_SPEED = Object.freeze({ mm: 150, deg: 90 });
 export const RUN_SETTINGS =
   "robot.settings(straight_speed=350, straight_acceleration=700, turn_rate=350, turn_acceleration=700)";
@@ -148,75 +147,19 @@ def commands():
 `;
 }
 
-// set_gears() arguments for the gears picked in the app: left=..., right=...
-function startGears(attach) {
-  const parts = [];
-  if (attach && attach.D) parts.push(`left=${JSON.stringify(attach.D.gears).replace(/,/g, ", ")}`);
-  if (attach && attach.C) parts.push(`right=${JSON.stringify(attach.C.gears).replace(/,/g, ", ")}`);
-  return parts.join(", ");
-}
-
-// ---------------------------------------------------------------- the jog
-
-// The app sends one command per line, the hub does it and says where it is: AT distance
-// heading, then how far attachment motors C and D have turned.
-//   F 10 = drive 10 mm (- = back)   T -5 = turn 5 deg left   S 80 45 = speeds   Q = quit
-//   M C 300 = spin attachment motor C at 300 deg/s (M C 0 = stop it)
-//   A C 300 -90 = turn motor C 90 degrees back at 300 deg/s
-//   G C 12,28/12,20 = put gears [[12, 28], [12, 20]] on motor C (G C - = no gears)
-// attach = {C: attachment|null, D: ...}: the gears picked in the app, put on at the start.
-export function jogProgram(config, attach = { C: null, D: null }) {
-  return `# runforge:jog
-${setupCode(config)}
-
-${GYRO_WAIT}speed(${JOG_SPEED.mm}, ${JOG_SPEED.deg})
-_set_gears(${startGears(attach)})  # the attachments picked in the app
-
-
-def gears_from(text):
-    # 12,28/12,20 = [[12, 28], [12, 20]], 12,36 = [12, 36], - = no gears
-    if text == "-":
-        return None
-    trains = [[int(n) for n in train.split(",")] for train in text.split("/")]
-    return trains if len(trains) > 1 else trains[0]
-
-
-print("JOG READY")
-for cmd in commands():
-    if cmd[0] == "F":
-        robot.straight(float(cmd[1]))
-    elif cmd[0] == "T":
-        robot.turn(float(cmd[1]))
-    elif cmd[0] == "S":
-        speed(int(cmd[1]), int(cmd[2]))
-    elif cmd[0] == "M":
-        spin(cmd[1], int(cmd[2]))
-    elif cmd[0] == "A":
-        spin(cmd[1], int(cmd[2]), float(cmd[3]))
-    elif cmd[0] == "G":
-        gear(cmd[1], gears_from(cmd[2]))
-    elif cmd[0] == "Q":
-        break
-    print("AT", robot.distance(), robot.angle(), turned("C"), turned("D"))
-    print("BAT", hub.battery.voltage())
-robot.stop()
-print("DONE")
-`;
-}
-
 // ---------------------------------------------------------------- the debugger
 
-// Runs an attempt's code one line at a time. The app reads each code line (lines.js)
-// and sends it as a command when it is that line's turn; the hub does it and answers
-// AT, like the jog. The hub never holds the code, so stepping, a breakpoint, an edit to
-// a line that hasn't run yet and jogging in the middle of a run are all just "the next
-// command". robot.reset() runs once, at the green light, and this program keeps running
-// through every pause, so turn(..., absolute=True) counts from the launch heading all
-// the way through.
+// The one program that drives the robot. The app reads each code line (lines.js) and
+// sends it as a command when it is that line's turn; an arrow key is a command too. The
+// hub does it and answers AT (distance, heading, the two attachment motors' angles).
+// The hub never holds the code, so stepping, a breakpoint, a changed number and driving
+// in the middle of a run are all just "the next command". robot.reset() runs once, at
+// the green light, and this program keeps running through every pause, so
+// turn(..., absolute=True) counts from the launch heading all the way through.
 //   F 200 = robot.straight(200)      T 90 = robot.turn(90)     H 90 = robot.turn(90, absolute=True)
 //   R 150 45 = robot.arc(radius=150, angle=45)                 A C 200 -90 = right_arm.run_angle(200, -90)
 //   GG 12,36 - = set_gears(left=[12, 36])  (left, then right)  W 500 = wait(500)
-//   S 350 350 = speeds (test-run speed for code lines, jog speed for the arrow keys)
+//   S 350 350 = speeds (run speed for code lines, a calmer one for the arrow keys)
 //   X = let go of the wheels     G C 12,36 = gears on one motor     Q = quit
 // A command that fails prints ERR and the reason, then AT as usual, so one bad line
 // doesn't end the program.

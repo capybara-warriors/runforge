@@ -2,18 +2,18 @@
 // redraws the screen from session.state on every "change".
 //
 //   ?demo        pretend hub, a ready-made setup, straight into driving; nothing is
-//                saved over this browser's real setup or attempts
+//                saved over this browser's real setup or program
 //   ?fake        the pretend hub everywhere (onboarding too), real localStorage
 //   ?fake=fast   the same, 20x faster (the end-to-end tests)
 
 import "./theme.js"; // first: the page gets its colours before anything draws
-import { arcCode, mergeMotors, namesFromConfig, simulate, stepsCode } from "../core/codegen.js";
+import { INTERNAL_NAMES, simulate } from "../core/codegen.js";
 import * as configStore from "../core/config.js";
-import { Session } from "../core/session.js";
+import { STEPS, Session } from "../core/session.js";
 import { WebBluetoothHub } from "../hub/ble.js";
 import { FakeHub } from "../hub/fake.js";
 import { Banner } from "./banner.js";
-import { CodePanel, renderAttempts } from "./codepanel.js";
+import { CodePanel } from "./codepanel.js";
 import { Controls } from "./controls.js";
 import { openCopy } from "./copy.js";
 import { anyDialogOpen, ask, confirmBox, toast } from "./dialogs.js";
@@ -78,22 +78,17 @@ function demoConfig() {
 // ---------------------------------------------------------------- UI state
 
 const ui = {
-  tab: "steps", // the code tab: "steps" or "arc"
   errorsSeen: 0,
   errorsLast: null,
 };
 
-const ghostCache = new WeakMap(); // attempt -> {key, path}
-
 // ---------------------------------------------------------------- the page
 
 const root = $("#app");
-const header = $("#top");
 const brand = $("#brand");
 const banner = new Banner($("#banner"), { onConnect: () => connect(), onReconnect: () => reconnect() });
 const map = new MapView($("#map"));
 const readout = $("#readout");
-const chips = $("#attempts");
 const messages = $("#hub-messages");
 const onboarding = new Onboarding($("#onboarding"), {
   gate,
@@ -121,7 +116,6 @@ const menuBtn = h("button", { type: "button", class: "icon-button", "data-action
 const menu = h(
   "div",
   { class: "menu", role: "menu", hidden: true },
-  h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": "clear-all", onclick: () => (toggleMenu(false), clearAll()) }, "Clear all attempts…"),
   h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": "disconnect", onclick: () => (toggleMenu(false), session.disconnect()) }, "Disconnect the hub"),
   DEMO && h("a", { role: "menuitem", class: "menu-item", href: "./" }, "Leave the demo"),
 );
@@ -147,20 +141,13 @@ $("#top-actions").append(
 
 // ---------------------------------------------------------------- actions
 
-const names = () => namesFromConfig(session.config);
-const isJogging = () => session.state.phase === "jog";
-const isPaused = () => session.state.phase === "paused";
 const hasArms = () => Boolean(session.config.attachments?.left || session.config.attachments?.right);
-const MOVING = ["uploading", "calibrating", "driving", "paused", "jog"]; // Stop is armed
-// The debugger session for the attempt on screen, if there is one.
-const debugHere = () => {
-  const d = session.state.debug;
-  return d && d.index === session.state.selected ? d : null;
-};
 const lineMoving = () => {
   const d = session.state.debug;
   return Boolean(d && (d.status === "running" || d.status === "starting"));
 };
+// The code on screen: the step code, or the smooth arcs when arcs are on and picked.
+const kindNow = () => (session.config.arcs && session.state.kind === "arc" ? "arc" : "steps");
 
 async function connect() {
   const ok = await session.connect(gate);
@@ -182,12 +169,12 @@ function useHubMessage() {
   }
 }
 
-// The code tab in use: the debugger's, while it runs one.
-const kindNow = () => {
-  const d = session.state.debug;
-  if (d) return d.kind;
-  return ui.tab === "arc" && session.config.arcs ? "arc" : "steps";
-};
+// How far Up / Down moves a number in the number field: the step size for distances and
+// turns, round steps for the rest. It changes the field, not the robot.
+function nudgeSize(unit) {
+  const [mm, deg] = STEPS[session.state.stepIndex] || STEPS[1];
+  return { mm, deg, speed: 10, ms: 100 }[unit] || 1;
+}
 
 const actions = {
   move: (dir) => session.move(dir),
@@ -195,52 +182,46 @@ const actions = {
   stepBy: (d) => session.stepBy(d),
   undo: () => session.undo(),
   async note() {
-    if (isJogging() || isPaused()) {
-      const text = await ask({ title: "Add a note", label: "A note for the code, about where the robot is now", placeholder: "lined up with the bridge", okLabel: "Add note", emptyOk: false });
-      if (text !== null) session.note(text);
-      return;
-    }
-    if (session.state.selected === null) return;
-    const at = codePanel.insertPoint();
-    const text = await ask({ title: "Add a note", label: `A note for the code, above line ${at + 1}`, placeholder: "lined up with the bridge", okLabel: "Add note", emptyOk: false });
-    if (text === null) return;
-    const r = session.insertLine(at, `# ${text.trim()}`, kindNow());
-    if (r && !r.ok) toast(r.error, "warn");
+    if (kindNow() === "arc") return toast("Notes go in the step code. Press s to see it.");
+    if (lineMoving()) return toast("Wait until the robot stops, then add the note.");
+    const at = codePanel.noteLine();
+    const label = at === null ? "A note for the code, where the robot is now" : `A note for the code, above line ${at + 1}`;
+    const text = await ask({ title: "Add a note", label, placeholder: "lined up with the bridge", okLabel: "Add note", emptyOk: false });
+    if (text !== null) session.note(text.trim(), at);
     render();
   },
   async mark() {
     if (!session.config.arcs) return;
-    if (!isJogging()) return session.mark("");
-    const number = session.state.jog.moves.filter((m) => m[0] === "P").length + 1;
+    if (session.state.phase !== "paused") return session.mark("");
+    const number = session.code("steps", INTERNAL_NAMES).filter((l) => /^#\s*spot \d+/.test(l.trim())).length + 1;
     const name = await ask({ title: `Must-hit spot ${number}`, label: "Name it (or just press Enter)", placeholder: "the lever", okLabel: "Mark it" });
     if (name !== null) session.mark(name);
   },
-  // Enter: Done while driving a new attempt; Run / Continue otherwise.
-  main() {
-    if (isJogging()) return session.done();
-    return actions.go();
-  },
+  // Enter and the Run button: always Run (from the launch spot, or on from a pause).
+  main: () => actions.go(),
   async go() {
-    if (isJogging()) return session.done();
     if (!canGo()) return;
-    const kind = kindNow();
-    ui.tab = kind;
-    await session.go(kind); // from a pause: on; finished or nothing loaded: from the top
+    await session.go();
     render();
   },
   async step() {
     if (!canStep()) return;
-    const kind = kindNow();
-    ui.tab = kind;
-    await session.step(kind);
+    await session.step();
     render();
   },
-  newAttempt: () => session.newAttempt(),
   stop: () => session.stop(),
   restart: () => session.state.debug && session.restart(),
+  async startOver() {
+    if (!session.code("steps").length && !session.state.debug) return;
+    const ok = await confirmBox({ title: "Start over?", text: "This empties the code. The robot's setup stays.", okLabel: "Empty the code", danger: true });
+    if (!ok) return;
+    codePanel.clearSelection();
+    await session.startOver();
+    render();
+  },
   copy() {
-    if (session.state.selected === null) {
-      toast("Drive an attempt and press Enter first: then there's code to copy.");
+    if (!session.code(kindNow()).length) {
+      toast("Drive first: then there's code to copy.");
       return;
     }
     openCopy(session, { kind: kindNow() });
@@ -266,45 +247,31 @@ const actions = {
     session.pickMotor(port);
     session.addAttachment(name, gears);
   },
-  select: (i) => session.select(i),
   setTab(kind) {
-    if (session.state.debug) return; // the debugger is running one of them
-    ui.tab = kind === "arc" && session.config.arcs ? "arc" : "steps";
+    if (!session.config.arcs) return;
+    session.setKind(kind === "arc" ? "arc" : "steps"); // away from the start it says "go back to the start (r)"
     render();
   },
   // the code panel's lines
   toggleBreak: (i) => (session.toggleBreak(i, kindNow()), render()),
-  editLine: (i, text) => session.editLine(i, text, kindNow()),
-  insertLine: (i, text) => session.insertLine(i, text, kindNow()),
-  deleteLine: (i) => session.deleteLine(i, kindNow()),
-  checkLine: (text) => session.checkLine(text),
+  numbers: (i) => session.numbers(i),
+  setNumber: (i, n, text) => session.setNumber(i, n, text),
+  nudgeSize,
+  deleteLine: (i) => session.deleteLine(i),
   changed: () => render(),
-  async revert() {
-    const ok = await confirmBox({ title: "Throw your changes away?", text: "The code goes back to what was driven. Your changes to the lines are lost.", okLabel: "Throw them away", danger: true });
-    if (ok) {
-      session.revertCode(kindNow());
-      render();
-    }
-  },
 };
 
+// Run and Step: with the hub connected, nothing moving, and some code to run.
 function canGo() {
   const s = session.state;
-  if (!gate.connected || s.selected === null || isJogging() || lineMoving()) return false;
-  if (s.debug && s.debug.index !== s.selected) return false;
+  if (!gate.connected || lineMoving() || !session.code(kindNow()).length) return false;
   return s.phase === "ready" || s.phase === "paused";
 }
 
 // Step also works while a line is moving: it means "pause after this line".
 function canStep() {
-  if (canGo()) return true;
-  return gate.connected && Boolean(debugHere()) && lineMoving();
-}
-
-async function clearAll() {
-  if (!session.state.attempts.length) return;
-  const ok = await confirmBox({ title: "Clear all attempts?", text: session.state.attempts.length === 1 ? "This throws away attempt A and its code." : `This throws away all ${session.state.attempts.length} attempts and their code. The next one starts at A.`, okLabel: "Clear them all", danger: true });
-  if (ok) session.clearAll();
+  const d = session.state.debug;
+  return canGo() || (gate.connected && Boolean(d && d.status === "running"));
 }
 
 // ---------------------------------------------------------------- setup and settings
@@ -316,7 +283,6 @@ function saveConfig(cfg) {
     toast(`Couldn't save the setup in this browser: ${e.message}`, "warn");
   }
   session.setConfig(cfg);
-  if (!cfg.arcs && !session.state.debug) ui.tab = "steps";
   if (!(cfg.attachments.left || cfg.attachments.right) && session.state.keys === "motor") session.setKeys("drive");
   drawBrand();
   render();
@@ -327,8 +293,7 @@ session.on("config", (cfg) => saveConfig(cfg));
 async function finishSetup(cfg) {
   saveConfig(cfg);
   gate.closed = false;
-  if (session._hub && gate.connected) await session.newAttempt();
-  else await connect();
+  await connect(); // a hub that is still connected stays so: this only sends the program
 }
 
 async function importSetup(fromWelcome = false) {
@@ -370,173 +335,121 @@ function settings(errors = []) {
 
 // ---------------------------------------------------------------- drawing
 
-function codeFor(kind, moves, pose, n) {
-  if (kind === "arc") return session.config.arcs ? arcCode(mergeMotors(moves), pose, n) : [];
-  return stepsCode(moves, n);
+// The must-hit spots: the "# spot N" notes in the step code, where the robot is there.
+function pinsOf(lines, sim) {
+  const pins = [];
+  lines.forEach((line, i) => {
+    const m = /^#\s*spot (\d+)(?::\s*(.*))?$/.exec(line.trim());
+    if (m) pins.push({ number: Number(m[1]), name: m[2] || "", pose: (i ? sim.lineEnds[i - 1] : null) || [0, 0, 0] });
+  });
+  return pins;
 }
 
-function ghostPath(attempt, index, n) {
-  // An attempt's own lines when it has been edited, else what was driven.
-  const lines = session.codeFor ? session.codeFor(index, "steps", n) : stepsCode(attempt.moves, n);
-  const key = JSON.stringify([n, lines]);
-  const hit = ghostCache.get(attempt);
-  if (hit && hit.key === key) return hit.path;
-  const path = simulate(lines, n).path;
-  ghostCache.set(attempt, { key, path });
-  return path;
-}
-
-function pinsOf(moves) {
-  let n = 0;
-  return moves.filter((m) => m[0] === "P").map((m) => ({ number: ++n, name: m[2], pose: m[1] }));
-}
-
-// Where the robot is in the code: at the end of the line moving now, else at the end of
-// the line before the cursor (the start pose before line 1 or while the code is starting).
-function debugPose(sim, d) {
-  if (d.status === "starting") return [0, 0, 0];
+// Where the map robot is: wherever the code has got to, and nowhere else. On START facing
+// ahead with no program on the hub (before the first key, after Stop, Back to start or
+// Start over) and while the code is being sent; else at the end of the line moving now, or
+// of the line before the cursor.
+function robotPose(sim, d) {
+  if (!d || d.status === "starting") return [0, 0, 0];
   const i = d.current !== null && d.current !== undefined ? d.current : d.cursor - 1;
-  if (i < 0) return [0, 0, 0];
-  return sim.lineEnds[Math.min(i, sim.lineEnds.length - 1)] || [0, 0, 0];
+  if (i < 0 || !sim.lineEnds.length) return [0, 0, 0];
+  return sim.lineEnds[Math.min(i, sim.lineEnds.length - 1)];
+}
+
+// The Run button: what it does to the robot right now.
+function runInfo(d, count) {
+  if (d && d.status === "paused" && d.cursor > 0 && d.cursor < count) {
+    return { label: "Continue", title: `Carry on from line ${d.cursor + 1}`, hint: "continue" };
+  }
+  return { label: "Run", title: "Run from the launch spot", hint: "run from the launch spot" };
 }
 
 // The quiet line of key hints: what the keys do right now.
-function keyHints(state, motorKeys, attempt) {
+function keyHints(state, motorKeys, count, run) {
   const arcs = session.config.arcs;
   const phase = state.phase;
-  const d = debugHere();
   const drive = motorKeys ? [["← →", "pick a motor"], ["↑ ↓", "move it"]] : [["↑ ↓", "drive"], ["← →", "turn"]];
-  if (phase === "jog") {
-    return [...drive, ["Enter", "done"], ["x", "stop"], ["u", "undo"], ["#", "note"], arcs && !motorKeys && ["p", "mark a spot"], hasArms() && ["m", motorKeys ? "drive keys" : "motor keys"]].filter(Boolean);
-  }
+  if (phase === "driving") return [["x", "stop the robot now"], ["Space", "pause after this line"]];
+  if (["uploading", "calibrating"].includes(phase)) return [["x", "stop the robot now"]];
   if (phase === "paused") {
-    const finished = d && d.status === "finished";
     return [
-      [motorKeys ? "↑ ↓" : "↑ ↓ ← →", finished ? "add moves at the end" : "add moves here"],
-      ["Enter", finished ? "run again" : "continue"],
-      ["Space", finished ? "step from the top" : "step"],
-      ["x", "stop"],
+      ...drive,
+      count && ["Enter", run.hint],
+      count && ["Space", "one line"],
       ["r", "back to start"],
       ["u", "undo"],
-    ];
+      ["#", "note"],
+      arcs && !motorKeys && ["p", "mark a spot"],
+      hasArms() && ["m", motorKeys ? "drive keys" : "motor keys"],
+    ].filter(Boolean);
   }
-  if (["uploading", "calibrating", "driving"].includes(phase)) return d ? [["Space", "pause after this line"], ["x", "stop"]] : [["x", "stop"]];
-  if (phase === "ready" && attempt) {
-    return [["Enter", "run"], ["Space", "step"], ["b", "breakpoint"], ["e", "change a line"], ["n", "new attempt"], ["c", "copy"], arcs && ["s a", "pick the code"]].filter(Boolean);
+  if (phase === "ready") {
+    return [["↑ ↓ ← →", "drive"], count && ["Enter", "run from the launch spot"], count && ["Space", "one line"], count && ["n", "start over"], count && ["c", "copy"], arcs && ["s a", "pick the code"]].filter(Boolean);
   }
-  if (phase === "ready") return [["n", "drive a new attempt"]];
   return [[[], "Connect the hub to drive."]];
 }
 
-function statusText(state, live, d, lines) {
-  if (live) return "Driving now: the code grows as you go. Press Enter when you're there.";
-  if (!d && state.selected !== null && !gate.connected) return "Connect the hub to run this code.";
-  if (!d) return state.selected === null ? "" : "Enter runs it all. Space runs one line. Click a line number to stop there.";
-  if (d.status === "starting") return "Sending the code. Put the robot on START.";
+// The line under the toolbar. The line number comes from the debugger, now, and only here.
+function statusText(d, count) {
+  if (!gate.connected) return count ? "Connect the hub to run this code." : "";
+  if (!d) return count ? "Enter runs it from the launch spot. Space runs one line. Click a line number to stop there." : "";
+  if (d.status === "starting") return "Sending the code. Put the robot on the launch spot.";
   if (d.status === "running") return `Line ${(d.current ?? d.cursor) + 1} is moving.`;
-  if (d.status === "finished") return "The end. The arrows add moves at the end.";
+  if (d.cursor >= count) return count ? "The end. The arrow keys add moves at the end." : "";
   const line = d.cursor + 1;
-  return d.jogged ? `Paused before line ${line}. Your moves are in the code.` : `Paused before line ${line}. The arrows add moves here.`;
+  return d.jogged ? `Paused before line ${line}. Your moves are in the code.` : `Paused before line ${line}. The arrow keys add moves here.`;
 }
 
 function render() {
   const state = session.state;
   const cfg = session.config;
-  const n = names();
   const connected = gate.connected;
-  const debug = debugHere();
-  const live = !state.debug && ["uploading", "calibrating", "jog"].includes(state.phase);
-  if (!cfg.arcs && ui.tab === "arc") ui.tab = "steps";
-  if (state.debug) ui.tab = state.debug.kind;
-  const tab = ui.tab;
-  const selected = state.selected;
-  const attempt = selected === null ? null : state.attempts[selected];
+  const kind = kindNow();
+  const d = state.debug && state.debug.kind === kind ? state.debug : null;
+  const lines = session.code(kind);
   const motorKeys = state.keys === "motor" && hasArms();
 
   root.dataset.phase = state.phase;
   root.dataset.keys = motorKeys ? "motor" : "drive";
   banner.render(state);
 
-  // What the screen is about: the jog going on now, or the picked attempt.
-  let pose = [0, 0, 0];
-  let trail = [[0, 0]];
-  let lines = [];
-  let codePath = [[0, 0]];
-  let arcPath = null;
-  let pins = [];
-  let title = "";
-  const ghosts = [];
-  if (live) {
-    const jog = state.jog;
-    pose = jog.pose;
-    trail = jog.trail;
-    lines = codeFor(tab, jog.moves, jog.pose, n);
-    codePath = simulate(stepsCode(jog.moves, n), n).path;
-    if (cfg.arcs) arcPath = simulate(arcCode(mergeMotors(jog.moves), jog.pose, n), n).path;
-    pins = pinsOf(jog.moves);
-    title = `Attempt ${session.nextLetter()} · driving now`;
-    state.attempts.forEach((a, i) => ghosts.push({ letter: a.letter, path: ghostPath(a, i, n) }));
-  } else if (attempt) {
-    trail = attempt.trail || [[0, 0]];
-    lines = session.code(tab);
-    const steps = simulate(session.code("steps"), n);
-    codePath = steps.path;
-    let arcSim = null;
-    if (cfg.arcs) {
-      arcSim = simulate(session.code("arc"), n);
-      arcPath = arcSim.path;
-    }
-    pins = pinsOf(attempt.moves);
-    const edited = session.isEdited?.("steps");
-    pose = edited ? steps.lineEnds.at(-1) || [0, 0, 0] : attempt.pose;
-    if (debug) {
-      pose = debugPose(debug.kind === "arc" && arcSim ? arcSim : steps, debug);
-    }
-    title = `Attempt ${attempt.letter}`;
-    state.attempts.forEach((a, i) => i !== selected && ghosts.push({ letter: a.letter, path: ghostPath(a, i, n) }));
-  }
-
+  // The map comes from the code alone: the path, the spots, and the robot where the code
+  // has got to.
+  const steps = session.code("steps", INTERNAL_NAMES);
+  const stepsSim = simulate(steps);
+  const arcSim = cfg.arcs ? simulate(session.code("arc", INTERNAL_NAMES)) : null;
+  const pose = robotPose(kind === "arc" && arcSim ? arcSim : stepsSim, d);
   map.update({
     config: cfg,
     pose,
-    trail,
-    codePath,
-    arcPath,
-    ghosts,
-    pins,
-    fitKey: live ? `live:${session.nextLetter()}` : `a:${selected}`,
-    legend: [
-      { kind: "trail", text: "driven" },
-      { kind: "code", text: "the code" },
-      cfg.arcs && { kind: "arc", text: "smooth arcs" },
-      ghosts.length && { kind: "ghost", text: "other attempts" },
-    ].filter(Boolean),
+    codePath: stepsSim.path,
+    arcPath: arcSim ? arcSim.path : null,
+    pins: pinsOf(steps, stepsSim),
+    fitKey: steps.length ? "code" : "empty",
+    legend: [{ kind: "code", text: "the code" }, cfg.arcs && { kind: "arc", text: "smooth arcs" }].filter(Boolean),
   });
   setText(readout, poseText(pose));
-  renderAttempts(chips, state, actions, live ? session.nextLetter() : null);
 
-  controls.render(state, cfg, { hints: keyHints(state, motorKeys, attempt) });
+  const run = runInfo(d, lines.length);
+  controls.render(state, cfg, { hints: keyHints(state, motorKeys, lines.length, run) });
 
-  const finished = debug && debug.status === "finished";
+  const stoppable = session.canStop();
   codePanel.render({
     lines,
-    title: title || "The code",
-    kind: tab,
+    kind,
     arcs: cfg.arcs,
-    live,
-    hasAttempt: Boolean(attempt) && !live,
-    tabLocked: state.debug ? state.debug.kind : null,
-    debug: debug && debug.kind === tab ? debug : null,
-    breaks: attempt && !live && session.breaks ? session.breaks(tab) : [],
-    edited: Boolean(attempt) && !live && Boolean(session.isEdited?.(tab)),
+    debug: d,
+    breaks: session.breaks(kind),
+    editable: kind === "steps",
     moving: lineMoving(),
-    status: statusText(state, live, debug, lines),
-    empty: live ? "Drive with the arrows: the code appears here as you go." : connected ? "Press n to drive a new attempt: its code shows up here." : "Connect the hub and drive with the arrows: the code shows up here.",
-    run: { label: debug && debug.status === "paused" ? "Continue" : finished ? "Run again" : "Run", enabled: canGo() },
+    status: statusText(d, lines.length),
+    empty: connected ? "Drive with the arrow keys. Every move is written here as code." : "Connect the hub, then drive with the arrow keys. Every move is written here as code.",
+    run: { ...run, enabled: canGo() },
     canStep: canStep(),
-    canStop: MOVING.includes(state.phase) || hub.running,
-    canRestart: Boolean(state.debug),
-    canCopy: Boolean(attempt) && !live,
+    canStop: stoppable,
+    canRestart: Boolean(state.debug) && !stoppable,
+    canCopy: lines.length > 0,
+    canStartOver: session.code("steps").length > 0 && !stoppable,
   });
 
   renderMessages(state.errors);
@@ -594,28 +507,31 @@ installKeys({
   toggleKeys: actions.toggleKeys,
   main: actions.main,
   step: actions.step,
-  newAttempt: actions.newAttempt,
+  startOver: actions.startOver,
   copy: actions.copy,
   stop: actions.stop,
   restart: actions.restart,
-  pick: (step) => session.pick(step),
-  hasAttempts: () => session.state.attempts.length > 0,
   arcs: () => Boolean(session.config.arcs),
   mark: actions.mark,
   setTab: actions.setTab,
   toggleBreak: () => codePanel.toggleBreakHere(),
   edit: () => codePanel.editHere(),
   deleteLine: () => codePanel.deleteHere(),
-  insertLine: () => codePanel.insertHere(),
   select: (delta) => codePanel.selectBy(delta),
   escape: () => codePanel.clearSelection(),
 });
 
-// A mouse click leaves the focus on the button; give it back to the page, so Tab picks
-// attempts again and Enter / Space mean Run / Step (keyboard users keep their focus).
-root.addEventListener("pointerup", (e) => {
-  const button = e.target.closest?.("button");
-  if (button && e.pointerType !== "") setTimeout(() => button.blur(), 0);
+// A mouse click must never leave the keyboard focus on a button: if it did, the next
+// Enter or Space would press that button again (a clicked line number would lose its
+// breakpoint instead of the code running). So on the drive screen a press on a button
+// doesn't take the focus at all (the click still happens), and whatever had the focus
+// lets go of it (a number field keeps its number, as when clicking away). Tab still
+// moves the focus for keyboard users, who then press the focused button on purpose.
+root.addEventListener("mousedown", (e) => {
+  if (e.button !== 0 || !e.target.closest?.("button, [role=button], a[href]")) return;
+  e.preventDefault();
+  const el = document.activeElement;
+  if (el && el !== document.body && root.contains(el)) el.blur();
 });
 
 // ---------------------------------------------------------------- start

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  ATTEMPTS_KEY,
+  PROGRAM_KEY,
   ConfigError,
   DEFAULTS,
   SETUP_KEY,
@@ -13,10 +13,10 @@ import {
   exportText,
   importText,
   load,
-  loadAttempts,
+  loadProgram,
   normalize,
   save,
-  saveAttempts,
+  saveProgram,
   validate,
 } from "../../web/js/core/config.js";
 
@@ -139,14 +139,25 @@ test("save and load", () => {
   assert.equal(load(null), null);
 });
 
-test("attempts save and load", () => {
+test("the program saves and loads; anything damaged loads as empty", () => {
   const storage = new MemoryStorage();
-  assert.deepEqual(loadAttempts(storage), []);
-  const attempts = [{ letter: "A", moves: [["F", 10, [10, 0, 0]]], pose: [10, 0, 0], trail: [[0, 0], [10, 0]], runs: { steps: 1, arc: 0 }, stoppedEarly: false }];
-  saveAttempts(storage, attempts);
-  assert.deepEqual(loadAttempts(storage), attempts);
-  storage.setItem(ATTEMPTS_KEY, "nope");
-  assert.deepEqual(loadAttempts(storage), []);
+  const empty = { lines: [], breaks: { steps: [], arc: [] } };
+  assert.equal(PROGRAM_KEY, "runforge.program.v1");
+  assert.deepEqual(loadProgram(storage), empty);
+  assert.deepEqual(loadProgram(null), empty);
+  const program = { lines: ["robot.straight(200)", "# at the bridge", "robot.turn(90)"], breaks: { steps: [2], arc: [1] } };
+  saveProgram(storage, program);
+  assert.deepEqual(loadProgram(storage), program);
+  for (const junk of ["nope", "[]", "null", JSON.stringify({ lines: "robot.straight(1)" })]) {
+    storage.setItem(PROGRAM_KEY, junk);
+    assert.deepEqual(loadProgram(storage), empty, junk);
+  }
+  // the parts that are fine are kept; stray entries are dropped
+  storage.setItem(PROGRAM_KEY, JSON.stringify({ lines: ["robot.straight(1)", 7, null], breaks: { steps: [0, -1, 1.5, "2"], arc: "x" } }));
+  assert.deepEqual(loadProgram(storage), { lines: ["robot.straight(1)"], breaks: { steps: [0], arc: [] } });
+  // the old attempts are not read as a program
+  storage.setItem(PROGRAM_KEY, JSON.stringify([{ letter: "A", moves: [] }]));
+  assert.deepEqual(loadProgram(storage), empty);
 });
 
 test("export then import gives the same setup", () => {
