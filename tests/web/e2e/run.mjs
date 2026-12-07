@@ -45,12 +45,18 @@ const browser = process.env.PLAYWRIGHT_WS_ENDPOINT
 let page;
 const pageErrors = [];
 
+// Every screenshot in both themes (the app follows the system setting on "auto") and at
+// both sizes.
 async function shot(name) {
-  for (const [w, h] of SIZES) {
-    await page.setViewportSize({ width: w, height: h });
-    await page.waitForTimeout(450); // let the map settle and the robot glide
-    await page.screenshot({ path: join(SHOTS, `${name}-${w}x${h}.png`) });
+  for (const scheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const [w, h] of SIZES) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(450); // let the map settle and the robot glide
+      await page.screenshot({ path: join(SHOTS, `${name}-${scheme}-${w}x${h}.png`) });
+    }
   }
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
 }
 
@@ -153,11 +159,13 @@ try {
   assert.equal(await page.getAttribute("#brand", "data-team"), "Test Team");
   ok("the saved setup has the pretend robot's ports, directions and the calibrated sizes");
 
-  // ------------------------------------------------------------ driving
+  // ------------------------------------------------------------ driving (keyboard only)
   await until("s.state.phase === 'jog'");
   await bannerSays("JOG");
   assert.equal(await page.textContent(".banner-word"), "READY");
-  ok("after the setup it goes straight into a jog: banner READY");
+  assert.equal(await page.$(".dpad, .pad-btn, [data-action=main], [data-action=undo]"), null, "no D-pad and no buttons under the step sizes");
+  assert.match(await page.textContent("#key-hints"), /done/);
+  ok("after the setup it goes straight into a jog: banner READY, no D-pad, a line of key hints");
 
   await page.keyboard.press("ArrowUp");
   await idle();
@@ -170,21 +178,23 @@ try {
   await idle();
   await page.click("[data-step='3']"); // 50 mm · 15°
   assert.equal(await state("s.state.stepIndex"), 3);
-  await page.click(".pad-forward");
+  await page.keyboard.press("ArrowUp");
   await idle();
-  await page.click(".pad-left"); // turn -15°
+  await page.keyboard.press("ArrowLeft"); // turn -15°
   await idle();
   let moves = await state("s.state.jog.moves.map((m) => m[0] + ' ' + (m[0] === 'F' ? m[1] : Math.round(m[1])))");
   assert.deepEqual(moves, ["F 10", "F 10", "T 5", "F 50", "T -10"]);
   assert.match(await page.textContent("#readout"), /mm forward .* facing \d+° left/);
-  ok("jog: arrow keys and D-pad clicks drive, [ ] and the step buttons change the step");
+  assert.ok(await page.isDisabled("[data-action=run]"), "Run is off while driving a new attempt");
+  assert.ok(await page.isEnabled("[data-action=stop]"), "Stop is on while driving");
+  ok("jog: the arrow keys drive, [ ] and the step buttons change the step; Run is off, Stop is on");
   await shot("06-driving");
 
   await page.keyboard.press("u");
   await idle();
   moves = await state("s.state.jog.moves.length");
   assert.equal(moves, 4);
-  ok("undo takes the last move back");
+  ok("undo (u) takes the last move back");
 
   await page.keyboard.press("#");
   await page.waitForSelector("dialog[open] input");
@@ -193,31 +203,36 @@ try {
   await page.waitForSelector("dialog[open]", { state: "detached" });
   await until("s.state.jog.moves.length === 5", 3000).catch(() => null);
   assert.deepEqual(await state("[s.state.jog.moves.at(-1), s.state.message]"), [["#", "at the bridge"], "Note added: # at the bridge"]);
-  ok("a note goes into the moves");
+  ok("a note (#) goes into the moves");
 
+  const codeShown = () => page.$$eval(".cl[data-line]:not(.end) .src", (els) => els.map((e) => e.textContent));
   await page.keyboard.press("Enter"); // Done
   await until("s.state.attempts.length === 1 && s.state.phase === 'ready'");
-  await page.waitForSelector(".code-title:has-text('Attempt A · step code')");
-  const shown = await page.$$eval(".code-line code", (els) => els.map((e) => e.textContent));
-  assert.deepEqual(shown, ["robot.straight(20)", "robot.turn(5, absolute=True)", "robot.straight(50)", "# at the bridge"]);
-  assert.match(await page.textContent(".code-title"), /Attempt A/);
-  ok("Done: the step code shown is what was driven");
+  await page.waitForSelector(".code-title:has-text('Attempt A')");
+  const driven = ["robot.straight(20)", "robot.turn(5, absolute=True)", "robot.straight(50)", "# at the bridge"];
+  await page.waitForFunction((want) => [...document.querySelectorAll(".cl[data-line]:not(.end) .src")].map((e) => e.textContent).join("\n") === want, driven.join("\n"));
+  assert.deepEqual(await codeShown(), driven);
+  assert.ok(await page.$(".cl .tok-method"), "the code is highlighted");
+  ok("Done (Enter): the step code shown is what was driven, highlighted");
   await shot("07-code-after-done");
 
   // Slow the pretend robot down for this run, so the screenshots catch it driving.
   await page.evaluate(() => (window.__runforge.hub._scale = 10));
-  await page.keyboard.press("Enter"); // Run it
-  await page.waitForSelector(".code-line.running", { timeout: 30000 });
+  await page.keyboard.press("Enter"); // Run
+  await page.waitForSelector(".cl.current", { timeout: 30000 });
   await bannerSays("DRIVING");
+  assert.ok(await page.isEnabled("[data-action=stop]"));
   await shot("08-test-run");
   await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
-  await until("s.state.callout === 'DONE' && s.state.phase === 'ready'", 60000);
+  await until("s.state.callout === 'DONE' && s.state.debug && s.state.debug.status === 'finished'", 60000);
   await bannerSays("DONE");
   assert.equal(await state("s.state.attempts[0].runs.steps"), 1);
   await page.waitForSelector(".chip[data-letter=A] .chip-runs");
   assert.equal(await page.textContent(".chip[data-letter=A] .chip-runs"), "×1");
   assert.equal(await page.textContent(".banner-word"), "DONE");
-  ok("run: the banner reaches DONE and the run count is 1");
+  assert.ok(await page.isVisible(".cl.end.cursor"), "an end row where jogged moves will go");
+  assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 4);
+  ok("Run (Enter): the banner reaches DONE, every line is marked run, the end row shows, run count 1");
   await shot("09-run-done");
 
   // ------------------------------------------------------------ copy
@@ -249,9 +264,124 @@ try {
   await shot("12-copy-starter");
   await page.keyboard.press("Escape");
   await page.waitForSelector("dialog[open]", { state: "detached" });
+  assert.equal(await page.$$eval("[data-action=copy], [data-action=run]", (els) => els.length), 2, "one Copy and one Run on the screen");
+
+  // ------------------------------------------------------------ the debugger
+  const dbg = () => state("s.state.debug && { status: s.state.debug.status, cursor: s.state.debug.cursor }");
+  const pausedAt = (cursor) => until(`s.state.debug && s.state.debug.status === 'paused' && s.state.debug.cursor === ${cursor} && s.state.phase === 'paused'`, 30000);
+  const codeIs = (lines) => until(`JSON.stringify(s.code('steps')) === ${JSON.stringify(JSON.stringify(lines))}`, 10000);
+
+  await page.keyboard.press("r"); // back to start
+  await until("s.state.debug === null && s.state.phase === 'ready'");
+  await page.waitForSelector("[data-action=restart]:disabled");
+  ok("Back to start (r): nothing is loaded any more");
+
+  await page.keyboard.press(" "); // Step
+  await pausedAt(1);
+  await bannerSays("PAUSED");
+  await page.waitForSelector(".cl[data-line='1'].cursor");
+  assert.ok(await page.isVisible(".cl[data-line='0'].ran"));
+  await page.waitForFunction(() => /^20 mm forward/.test(document.querySelector("#readout").textContent));
+  assert.match(await page.textContent("[data-action=run]"), /Continue/);
+  ok("Step (Space): line 1 runs, the cursor is on line 2, the map robot is 20 mm forward");
+  await page.keyboard.press(" ");
+  await pausedAt(2);
+  await page.waitForFunction(() => /facing 5° right/.test(document.querySelector("#readout").textContent));
+  ok("Step again: the cursor moves one line, the robot turns on the map");
+
+  // a breakpoint stops Run before its line
+  await page.keyboard.press("r");
+  await until("s.state.debug === null && s.state.phase === 'ready'");
+  await page.click(".cl[data-line='1'] .gutter");
+  assert.deepEqual(await state("s.breaks('steps')"), [1]);
+  await page.waitForSelector(".cl[data-line='1'].bp");
+  await page.keyboard.press("Enter");
+  await pausedAt(1);
+  ok("a breakpoint (click the line number) stops Run before its line");
+  await shot("18-paused-at-breakpoint");
+
+  // intercept: at the pause, two arrow presses change the code
+  await page.keyboard.press("2"); // 10 mm
+  await page.keyboard.press("ArrowUp");
+  await codeIs(["robot.straight(30)", "robot.turn(5, absolute=True)", "robot.straight(50)", "# at the bridge"]);
+  await page.keyboard.press("ArrowUp");
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(50)", "# at the bridge"]);
+  await page.waitForFunction(() => document.querySelector(".cl[data-line='0'] .src").textContent === "robot.straight(40)");
+  assert.ok(await page.isVisible(".cl[data-line='0'].added"), "the changed line is marked");
+  assert.equal((await dbg()).cursor, 1);
+  ok("intercept: paused after straight(20), two 10 mm presses make it straight(40)");
+  await shot("19-intercept");
+
+  await page.keyboard.press("Enter"); // Continue
+  await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
+  await bannerSays("DONE");
+  assert.ok(await page.isVisible(".cl.end.cursor"));
+  ok("Continue (Enter) runs the rest to DONE");
+
+  // Back to start, then edit a number: the code and the map path change
+  await page.keyboard.press("r");
+  await until("s.state.debug === null && s.state.phase === 'ready'");
+  await page.click(".cl[data-line='1'] .gutter"); // breakpoint off again
+  assert.deepEqual(await state("s.breaks('steps')"), []);
+  const pathBefore = await page.getAttribute(".map-code", "points");
+  await page.click(".cl[data-line='2'] .src");
+  await page.waitForSelector(".line-input");
+  await page.fill(".line-input", "robot.straight(80)");
+  await page.keyboard.press("Enter");
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge"]);
+  await page.waitForSelector(".line-input", { state: "detached" });
+  await page.waitForFunction((before) => document.querySelector(".map-code").getAttribute("points") !== before, pathBefore);
+  assert.ok(await page.isVisible(".edited-tag"), "the code says it was edited");
+  ok("edit a line: straight(50) -> straight(80), the map path redraws, 'edited' shows");
+  await shot("20-edited");
+
+  // a bad edit shows the error and is not kept
+  await page.keyboard.press("e"); // the selected line (3)
+  await page.waitForSelector(".line-input");
+  await page.fill(".line-input", "robot.straight(fast)");
+  await page.waitForFunction(() => document.querySelector(".line-error")?.textContent.trim().length > 0);
+  await page.keyboard.press("Enter");
+  assert.ok(await page.isVisible(".line-input"), "the editor stays open");
+  const why = (await page.textContent(".line-error")).trim();
+  await shot("21-bad-edit");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".line-input", { state: "detached" });
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge"]);
+  ok(`a bad edit shows the session's words ("${why}") and is not kept`);
+
+  // add a line at the end, then delete it
+  await page.click("[data-action=add-line]");
+  await page.fill(".line-input", "wait(500)");
+  await page.keyboard.press("Enter");
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge", "wait(500)"]);
+  await page.hover(".cl[data-line='4']");
+  await page.click(".cl[data-line='4'] [data-action=delete-line]");
+  await codeIs(["robot.straight(40)", "robot.turn(5, absolute=True)", "robot.straight(80)", "# at the bridge"]);
+  ok("+ line adds wait(500) at the end; × deletes it");
+
+  // Stop while a line is moving
+  await page.evaluate(() => (window.__runforge.hub._scale = 10));
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".cl.current", { timeout: 30000 });
+  await page.click(".cl[data-line='3'] .src");
+  await page.waitForSelector(".cl[data-line='3'] .line-error");
+  assert.ok(!(await page.$(".line-input")), "no editor opens while a line is moving");
+  const refused = (await page.textContent(".cl[data-line='3'] .line-error")).trim();
+  await page.keyboard.press("x");
+  await until("s.state.debug === null", 15000);
+  await bannerSays("STOPPED");
+  await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
+  ok(`an edit while a line moves is refused in the session's words ("${refused}"); Stop (x) stops it and the code is no longer loaded`);
+
+  // Back to what was driven
+  await page.click("[data-action=revert]");
+  await page.waitForSelector("dialog[open]");
+  await page.click("dialog[open] .btn.danger");
+  await codeIs(driven);
+  assert.ok(await page.isHidden(".edited-tag"));
+  ok("Back to what was driven: the edits are thrown away after a confirm");
 
   // ------------------------------------------------------------ settings: arcs on and off
-  assert.ok(!(await page.isVisible("[data-action=mark]")), "no mark button while arcs are off");
   assert.ok(!(await page.isVisible(".code-tabs")), "no arc tab while arcs are off");
   await page.click("[data-action=settings]");
   await page.waitForSelector("dialog.settings[open]");
@@ -260,16 +390,16 @@ try {
   await page.click("[data-action=settings-close]");
   await page.waitForSelector("dialog[open]", { state: "detached" });
   assert.equal((await saved()).arcs, true);
-  assert.ok(await page.isVisible("[data-action=mark]"));
   assert.ok(await page.isVisible(".code-tabs [data-kind=arc]"));
-  ok("turning arcs on shows the mark control and the arc tab");
-  await page.click(".code-tabs [data-kind=arc]");
+  ok("turning arcs on shows the arc tab");
+  await page.keyboard.press("a");
+  await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
   await shot("14-arcs-on");
+  await page.keyboard.press("s");
   await page.click("[data-action=settings]");
   await page.click(".switch-row");
   await page.click("[data-action=settings-close]");
   assert.equal((await saved()).arcs, false);
-  assert.ok(!(await page.isVisible("[data-action=mark]")));
   assert.ok(!(await page.isVisible(".code-tabs")));
   ok("turning arcs off hides them again");
 
@@ -309,7 +439,9 @@ try {
   await page.waitForSelector(".chip[data-letter=A]");
   assert.ok(await page.isHidden("#onboarding"));
   assert.equal(await page.getAttribute("#brand", "data-team"), "Imported Team");
-  assert.equal(await page.textContent(".chip[data-letter=A] .chip-runs"), "×1");
+  const runs = await state("s.state.attempts[0].runs.steps");
+  assert.ok(runs >= 1);
+  assert.equal(await page.textContent(".chip[data-letter=A] .chip-runs"), `×${runs}`);
   await bannerSays("CONNECT");
   ok("after a reload the setup and the attempts are still there");
 
@@ -346,6 +478,23 @@ try {
   await bannerSays("JOG");
   ok("Reconnect recovers and starts a new attempt");
   const before = { setup: await saved(), attempts: await savedAttempts() };
+
+  // ------------------------------------------------------------ dark and light
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((t) => localStorage.setItem("runforge-theme", t), theme);
+    await page.reload();
+    await page.waitForSelector(".chip[data-letter=A]");
+    assert.equal(await page.getAttribute("html", "data-theme"), theme);
+    await shot(`22-theme-set-${theme}`);
+  }
+  await page.click("[data-action=settings]");
+  await page.click("[data-theme-choice=dark]");
+  assert.equal(await page.getAttribute("html", "data-theme"), "dark");
+  assert.equal(await page.evaluate(() => localStorage.getItem("runforge-theme")), "dark");
+  await page.click("[data-theme-choice=auto]");
+  assert.equal(await page.evaluate(() => localStorage.getItem("runforge-theme")), null);
+  await page.click("[data-action=settings-close]");
+  ok("dark and light themes: saved as runforge-theme, set on <html>, switchable in the settings");
 
   // ------------------------------------------------------------ ?demo
   const demo = await context.newPage();

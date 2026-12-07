@@ -1,12 +1,15 @@
-// The keyboard. Every key is ignored while the focus is in a text box or menu, while a
-// dialog is open (Esc closes dialogs; the browser does that) and during the setup.
+// The keyboard: driving is keyboard only. Every key is ignored while the focus is in a
+// text box or menu (typing a line of code must not drive the robot), while a dialog is
+// open (Esc closes dialogs; the browser does that) and during the setup.
 
 import { typing } from "./dom.js";
 
 const ARROWS = { ArrowUp: "forward", ArrowDown: "back", ArrowLeft: "left", ArrowRight: "right" };
 
-// app: { blocked(), move(dir), light(dir, on), stepBy(d), setStep(i), undo(), note(), toggleKeys(),
-//        main(), newAttempt(), copy(), stop(), pick(step), hasAttempts(), arcs(), mark(), runKind(kind) }
+// app: { blocked(), move(dir), stepBy(d), setStep(i), undo(), note(), toggleKeys(), main(),
+//        step(), newAttempt(), copy(), stop(), restart(), pick(step), hasAttempts(),
+//        arcs(), mark(), setTab(kind), toggleBreak(), edit(), deleteLine(), insertLine(),
+//        select(delta), escape() }
 export function installKeys(app) {
   const onFocusableControl = () => {
     const el = document.activeElement;
@@ -19,16 +22,18 @@ export function installKeys(app) {
     const dir = ARROWS[e.key];
     if (dir) {
       e.preventDefault(); // no scrolling
-      app.light(dir, true);
       app.move(dir);
       return;
     }
     switch (e.key) {
       case " ":
-        // Space presses a focused button; anywhere else it would scroll the page.
-        if (!onFocusableControl()) e.preventDefault();
+        // Space presses a focused button; anywhere else it is Step.
+        if (onFocusableControl()) return;
+        e.preventDefault();
+        if (!e.repeat) app.step();
         return;
       case "Enter":
+        if (onFocusableControl()) return; // Enter presses the focused button
         e.preventDefault();
         if (!e.repeat) app.main();
         return;
@@ -39,6 +44,9 @@ export function installKeys(app) {
           e.preventDefault();
           app.pick(e.shiftKey ? -1 : 1);
         }
+        return;
+      case "Escape":
+        app.escape();
         return;
       case "[":
         app.stepBy(-1);
@@ -76,6 +84,34 @@ export function installKeys(app) {
       case "X":
         app.stop();
         break;
+      case "r":
+      case "R":
+        app.restart();
+        break;
+      case "b":
+      case "B":
+        app.toggleBreak();
+        break;
+      case "e":
+      case "E":
+      case "F2":
+        app.edit();
+        break;
+      case "i":
+      case "I":
+        app.insertLine();
+        break;
+      case "Delete":
+        app.deleteLine();
+        break;
+      case "j":
+      case "J":
+        app.select(1);
+        break;
+      case "k":
+      case "K":
+        app.select(-1);
+        break;
       case "p":
       case "P":
         if (!app.arcs()) return;
@@ -84,23 +120,16 @@ export function installKeys(app) {
       case "s":
       case "S":
         if (!app.arcs()) return;
-        app.runKind("steps");
+        app.setTab("steps");
         break;
       case "a":
       case "A":
         if (!app.arcs()) return;
-        app.runKind("arc");
+        app.setTab("arc");
         break;
       default:
         return;
     }
     e.preventDefault();
   });
-
-  document.addEventListener("keyup", (e) => {
-    const dir = ARROWS[e.key];
-    if (dir) app.light(dir, false);
-  });
-  // A key let go while the window had lost focus would leave its button lit.
-  window.addEventListener("blur", () => Object.values(ARROWS).forEach((d) => app.light(d, false)));
 }

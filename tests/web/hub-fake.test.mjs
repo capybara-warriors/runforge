@@ -17,19 +17,16 @@ _set_gears(left=[12, 36], right=[[12, 28], [12, 20]])  # left: lift (x3), right:
 print("JOG READY")
 `;
 
-const RUN = `# runforge:run
-def spin(port, deg_s, deg=None):
-    m.run_angle(deg_s, deg)  # a helper, not a move
+// The debug program's stand-in: the real one is debugProgram() in js/core/programs.js.
+// _set_gears is called the way the real one calls it (indented, with no gears in it).
+const DEBUG = `# runforge:debug
+def _set_gears(left=None, right=None):
+    pass
 
-print("DRIVING")
-print("LINE", 0)
-robot.straight(300)
-print("LINE", 1)
-robot.turn(-90)
-print("LINE", 2)
-right_arm.run_angle(500, 180)
-print("LINE", 3)
-robot.arc(200, 90)
+def do(cmd):
+    if cmd[0] == "GG":
+        _set_gears(None, None)
+print("DEBUG READY")
 `;
 
 const SETUP = `# runforge:setup
@@ -142,26 +139,147 @@ test("jog without a _set_gears line has no gears", async () => {
   assert.deepEqual((await ask(hub, ev, "A C 100 30", 2))[0], "AT 0 0.0 30 0");
 });
 
-test("run: LINE n before each move, then BAT and DONE, and it ends", async () => {
-  const { hub, ev } = await connected();
-  await hub.run(RUN);
+// --- debug ---------------------------------------------------------------------------
+
+async function debugging() {
+  const c = await connected();
+  await c.hub.run(DEBUG);
+  assert.deepEqual(c.ev.line, [], "replies come later, never inside run()");
+  await lineCount(c.ev, 3);
+  assert.deepEqual(c.ev.line, ["CALIBRATING", "BAT 7900", "DEBUG READY"]);
+  return c;
+}
+
+// The AT line's numbers: [distance, heading, arm C, arm D].
+const atOf = (reply) => {
+  assert.match(reply[0], /^AT -?\d+ -?\d+\.\d+ -?\d+ -?\d+$/, reply[0]);
+  assert.match(reply[1], /^BAT \d+$/, reply[1]);
+  return reply[0].split(" ").slice(1).map(Number);
+};
+
+test("debug: CALIBRATING, BAT, DEBUG READY, then AT and BAT after every command", async () => {
+  const { hub, ev } = await debugging();
+  assert.equal(hub.running, true);
+  assert.deepEqual(await ask(hub, ev, "F 200", 2), ["AT 200 0.0 0 0", "BAT 7850"]);
+  assert.deepEqual(await ask(hub, ev, "T 90", 2), ["AT 200 91.17 0 0", "BAT 7849"], "a relative turn, like the jog's");
+  assert.deepEqual(await ask(hub, ev, "F -50", 2), ["AT 150 91.17 0 0", "BAT 7848"]);
+  for (const cmd of ["W 500", "S 500 400", "X", "W 0"]) {
+    assert.deepEqual((await ask(hub, ev, cmd, 2))[0], "AT 150 91.17 0 0", `${cmd} doesn't move anything`);
+  }
+  await hub.writeLine("Q");
   await until(ev, () => !hub.running);
-  assert.deepEqual(ev.line, ["CALIBRATING", "BAT 7900", "DRIVING", "LINE 0", "LINE 1", "LINE 2", "LINE 3", "BAT 7700", "DONE"]);
+  assert.equal(ev.line.at(-1), "DONE");
   assert.deepEqual(ev.running, [true, false]);
 });
 
-test("run: bigger moves take longer (delayScale 1), capped", async () => {
+test("debug: H turns to a heading the short way round and lands within half a degree", async () => {
+  const { hub, ev } = await debugging();
+  let [, h] = atOf(await ask(hub, ev, "H 90", 2));
+  assert.ok(Math.abs(h - 90) <= 0.5, String(h));
+  [, h] = atOf(await ask(hub, ev, "H -45", 2));
+  assert.ok(Math.abs(h - -45) <= 0.5, String(h));
+  // facing 172 (170 x 1.013): -170 is 18 degrees on clockwise, so it goes on to 190
+  atOf(await ask(hub, ev, "H 0", 2));
+  [, h] = atOf(await ask(hub, ev, "T 170", 2));
+  assert.ok(h > 172 && h < 173, String(h));
+  [, h] = atOf(await ask(hub, ev, "H -170", 2));
+  assert.ok(Math.abs(h - 190) <= 0.5, `went the short way round: ${h}`);
+  // and from there 0 is 190 back the other way, not 170 on
+  [, h] = atOf(await ask(hub, ev, "H 0", 2));
+  assert.ok(Math.abs(h - 0) <= 0.5 || Math.abs(h - 360) <= 0.5, String(h));
+  // whole turns past the target: 365 from 0 is 5
+  [, h] = atOf(await ask(hub, ev, "H 365", 2));
+  assert.ok(Math.abs(h - 5) <= 0.5 || Math.abs(h - 365) <= 0.5, String(h));
+  // H doesn't drive
+  assert.equal(atOf(await ask(hub, ev, "H 45", 2))[0], 0);
+});
+
+test("debug: R adds the arc's length to the distance and its sweep to the heading", async () => {
+  const { hub, ev } = await debugging();
+  const len = (r, a) => (Math.abs(r) * a * Math.PI) / 180;
+  let d = 0;
+  let h = 0;
+  for (const [r, a, turn] of [
+    [150, 45, 45], // + radius curves right: clockwise, heading up
+    [-150, 45, -45], // - radius curves left
+    [150, -45, -45], // - angle drives it backwards: the distance goes down, the heading back
+    [-150, -45, 45],
+    [200, 90, 90],
+  ]) {
+    d += len(r, a);
+    h += turn;
+    const [dist, heading] = atOf(await ask(hub, ev, `R ${r} ${a}`, 2));
+    assert.equal(dist, Math.trunc(d), `R ${r} ${a}: distance`);
+    assert.ok(Math.abs(heading - h) < 0.01, `R ${r} ${a}: heading ${heading}, wanted ${h}`);
+  }
+  assert.equal(atOf(await ask(hub, ev, "R 150 45", 2))[0], Math.trunc(d + len(150, 45)));
+});
+
+test("debug: A turns an arm, GG makes both motors again with new gears", async () => {
+  const { hub, ev } = await debugging();
+  assert.deepEqual(atOf(await ask(hub, ev, "A C 200 -90", 2)), [0, 0, -90, 0]);
+  assert.deepEqual(atOf(await ask(hub, ev, "A D 500 45", 2)), [0, 0, -90, 45]);
+  // set_gears(left=[12, 36]): both motors are made again, so both arms read somewhere new
+  // (77 here), and from now on D counts arm degrees at 3 motor turns per arm turn
+  const after = atOf(await ask(hub, ev, "GG 12,36 -", 2));
+  assert.deepEqual(after, [0, 0, 77, 77]);
+  assert.deepEqual(atOf(await ask(hub, ev, "A D 200 30", 2)), [0, 0, 77, 107], "arm degrees with the gears on");
+  assert.deepEqual(atOf(await ask(hub, ev, "A C 200 30", 2)), [0, 0, 107, 107]);
+  // two trains on C, none on D
+  assert.deepEqual(atOf(await ask(hub, ev, "GG - 12,28/12,20", 2)), [0, 0, 77, 77]);
+  const [, , c] = atOf(await ask(hub, ev, "A C 200 90", 2));
+  assert.ok(c === 166 || c === 167, `90 arm degrees on from 77: ${c}`);
+  // G on one motor still works, as in the jog
+  assert.deepEqual(atOf(await ask(hub, ev, "G D 12,36", 2)).slice(3), [77]);
+});
+
+test("debug: Q ends with DONE; a command after a pause is just the next command", async () => {
+  const { hub, ev } = await debugging();
+  await ask(hub, ev, "F 100", 2);
+  await tick(30); // a pause: the program keeps running, nothing is printed
+  assert.equal(hub.running, true);
+  assert.equal(ev.line.length, 5);
+  assert.deepEqual((await ask(hub, ev, "F 100", 2))[0], "AT 200 0.0 0 0");
+  await hub.writeLine("Q");
+  await until(ev, () => !hub.running);
+  assert.deepEqual(ev.line.slice(-1), ["DONE"]);
+  assert.ok(!ev.line.some((l) => l.startsWith("ERR")));
+});
+
+test("debug: a move's time depends on the speed last set (delayScale 1)", async () => {
   const hub = new FakeHub({ delayScale: 1 });
   await hub.connect();
   const lines = [];
-  hub.on("line", (l) => lines.push([l, Date.now()]));
-  await hub.run('# runforge:run\nprint("DRIVING")\nprint("LINE", 0)\nrobot.straight(35)\nprint("LINE", 1)\nrobot.straight(3500)\nprint("LINE", 2)\n');
-  await new Promise((r) => hub.on("running", (x) => x || r()));
-  const t = Object.fromEntries(lines.map(([l, at]) => [l, at]));
-  const small = t["LINE 1"] - t["LINE 0"];
-  const big = t["LINE 2"] - t["LINE 1"];
-  assert.ok(small < 300, `small move took ${small}`);
-  assert.ok(big >= 1400 && big < 1700, `big move took ${big}`);
+  hub.on("line", (l) => lines.push(l));
+  await hub.run(DEBUG);
+  const ready = Date.now() + 3000;
+  while (!lines.includes("DEBUG READY") && Date.now() < ready) await tick(10);
+  const timed = async (cmd) => {
+    const before = lines.length;
+    const started = Date.now();
+    await hub.writeLine(cmd);
+    while (lines.length < before + 2) await tick(2);
+    return Date.now() - started;
+  };
+  // run speed (350 mm/s) to start with: 175 mm is half a second
+  const fast = await timed("F 175");
+  await timed("S 175 90"); // half the speed
+  const slow = await timed("F 175");
+  assert.ok(fast >= 400 && fast < 800, `175 mm at 350 mm/s took ${fast}`);
+  assert.ok(slow >= 900 && slow < 1400, `175 mm at 175 mm/s took ${slow}`);
+  // a big move is capped, a small one takes a moment
+  const big = await timed("F 3500");
+  assert.ok(big >= 1400 && big < 1800, `big move took ${big}`);
+  hub.stop();
+  await new Promise((r) => (hub.running ? hub.on("running", (x) => x || r()) : r()));
+});
+
+test("debug: run() replaces the running program", async () => {
+  const { hub, ev } = await debugging();
+  await hub.run(JOG);
+  assert.deepEqual(ev.running, [true, false, true]);
+  await lineCount(ev, 6);
+  assert.deepEqual(ev.line.slice(3), ["CALIBRATING", "BAT 7900", "JOG READY"]);
 });
 
 test("stop() ends the program; halt() waits for it", async () => {
@@ -179,16 +297,6 @@ test("stop() ends the program; halt() waits for it", async () => {
   await hub.writeLine("F 10"); // no program: thrown away
   await tick(20);
   assert.equal(ev.line.length, count);
-});
-
-test("run() replaces the running program", async () => {
-  const { hub, ev } = await connected();
-  await hub.run(JOG);
-  await lineCount(ev, 3);
-  await hub.run(RUN);
-  assert.deepEqual(ev.running, [true, false, true]);
-  await until(ev, () => !hub.running);
-  assert.equal(ev.line.at(-1), "DONE");
 });
 
 test("a program without a marker prints nothing and ends", async () => {

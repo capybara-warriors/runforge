@@ -4,7 +4,7 @@
 //
 // Hub programs (each starts with a marker comment, so the pretend hub knows which it got):
 //   # runforge:jog    drive the robot one command at a time (the jog)
-//   # runforge:run    a test run of an attempt's code, printing LINE n as it goes
+//   # runforge:debug  an attempt's code, one line at a time (run, step, pause, jog)
 //   # runforge:setup  the first-run setup: find the motors, wiggle them, calibrate
 // Copy outputs:
 //   movesText()       just the moves, for pasting into a team's own program
@@ -28,9 +28,6 @@ const dir = (direction) => (direction === "counterclockwise" ? "COUNTERCLOCKWISE
 const num = (x) => String(Number(Number(x).toPrecision(6)));
 
 const motorArgs = (m) => `Port.${m.port}, Direction.${dir(m.direction)}`;
-
-// A code line that does something on the hub (not a comment, not blank).
-const isCode = (line) => line.trim() !== "" && !line.trim().startsWith("#");
 
 // A note can't break the program: one line, whatever was typed.
 const oneLine = (text) => String(text).replace(/[\r\n]+/g, " ");
@@ -207,25 +204,73 @@ print("DONE")
 `;
 }
 
-// ---------------------------------------------------------------- a test run
+// ---------------------------------------------------------------- the debugger
 
-// A test run of an attempt's code: lines rendered with INTERNAL_NAMES. Before each line
-// that does something it prints LINE n (n = the line's place in the code on screen), so
-// the app can show where the robot is in the code. Not multitasked, so a set_gears()
-// halfway through just runs, like it would in a real run file.
-export function runProgram(config, lines) {
-  const body = lines
-    .map((line, i) => (isCode(line) ? `print("LINE", ${i})\n${line}` : line.trim() ? oneLine(line) : ""))
-    .filter((line) => line !== "")
-    .join("\n");
-  return `# runforge:run
+// Runs an attempt's code one line at a time. The app reads each code line (lines.js)
+// and sends it as a command when it is that line's turn; the hub does it and answers
+// AT, like the jog. The hub never holds the code, so stepping, a breakpoint, an edit to
+// a line that hasn't run yet and jogging in the middle of a run are all just "the next
+// command". robot.reset() runs once, at the green light, and this program keeps running
+// through every pause, so turn(..., absolute=True) counts from the launch heading all
+// the way through.
+//   F 200 = robot.straight(200)      T 90 = robot.turn(90)     H 90 = robot.turn(90, absolute=True)
+//   R 150 45 = robot.arc(radius=150, angle=45)                 A C 200 -90 = right_arm.run_angle(200, -90)
+//   GG 12,36 - = set_gears(left=[12, 36])  (left, then right)  W 500 = wait(500)
+//   S 350 350 = speeds (test-run speed for code lines, jog speed for the arrow keys)
+//   X = let go of the wheels     G C 12,36 = gears on one motor     Q = quit
+// A command that fails prints ERR and the reason, then AT as usual, so one bad line
+// doesn't end the program.
+export const RUN_SPEED = Object.freeze({ mm: 350, deg: 350 }); // the same numbers as RUN_SETTINGS
+
+export function debugProgram(config) {
+  return `# runforge:debug
 ${setupCode(config)}
 
-${GYRO_WAIT}${RUN_SETTINGS}
-print("DRIVING")
-${body}
-robot.stop()  # coast, so the wheels don't fight you when you pick it up
-print("BAT", hub.battery.voltage())  # read right after the load: the honest number
+${GYRO_WAIT}speed(${RUN_SPEED.mm}, ${RUN_SPEED.deg})
+
+
+def gears_from(text):
+    # 12,28/12,20 = [[12, 28], [12, 20]], 12,36 = [12, 36], - = no gears
+    if text == "-":
+        return None
+    trains = [[int(n) for n in train.split(",")] for train in text.split("/")]
+    return trains if len(trains) > 1 else trains[0]
+
+
+def do(cmd):
+    if cmd[0] == "F":
+        robot.straight(float(cmd[1]))
+    elif cmd[0] == "T":
+        robot.turn(float(cmd[1]))
+    elif cmd[0] == "H":
+        robot.turn(int(cmd[1]), absolute=True)
+    elif cmd[0] == "R":
+        robot.arc(radius=int(cmd[1]), angle=int(cmd[2]))
+    elif cmd[0] == "A":
+        spin(cmd[1], int(cmd[2]), float(cmd[3]))
+    elif cmd[0] == "GG":
+        _set_gears(gears_from(cmd[1]), gears_from(cmd[2]))
+    elif cmd[0] == "G":
+        gear(cmd[1], gears_from(cmd[2]))
+    elif cmd[0] == "W":
+        wait(int(cmd[1]))
+    elif cmd[0] == "S":
+        speed(int(cmd[1]), int(cmd[2]))
+    elif cmd[0] == "X":
+        robot.stop()  # coast, so the wheels don't fight you when you pick it up
+
+
+print("DEBUG READY")
+for cmd in commands():
+    if cmd[0] == "Q":
+        break
+    try:
+        do(cmd)
+    except Exception as e:
+        print("ERR", e)
+    print("AT", robot.distance(), robot.angle(), turned("C"), turned("D"))
+    print("BAT", hub.battery.voltage())
+robot.stop()
 print("DONE")
 `;
 }
@@ -542,9 +587,10 @@ while True:
     next_up = (letters.index(choice) + 1) % len(letters)
 `;
   const body = lines.length ? lines.map((line) => "    " + oneLine(line)).join("\n") : "    pass  # the moves go here";
+  const usesWait = lines.some((line) => /^wait\(/.test(line.trim()));
   const run = `# run_A.py: one run, made with RunForge. main.py calls run_A(bot) when you pick A.
 # bot.robot drives, bot.left_arm and bot.right_arm are the attachment motors.
-
+${usesWait ? "from pybricks.tools import wait\n" : ""}
 
 def run_A(bot):
     robot = bot.robot

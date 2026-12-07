@@ -14,6 +14,7 @@ const LOOKS = {
   MOTOR: ["amber", "MOTOR KEYS", "motor", false],
   READY: ["green", "READY", "check", false],
   DRIVING: ["blue", "DRIVING", "play", true],
+  PAUSED: ["green", "PAUSED", "pause", false],
   DONE: ["green", "DONE", "flag", false],
   STOPPED: ["amber", "STOPPED", "stop", false],
   LOST: ["red", "LOST", "warn", false],
@@ -41,8 +42,9 @@ export class Banner {
   }
 
   render(state) {
-    const callout = state.callout in LOOKS ? state.callout : state.phase === "lost" ? "LOST" : "CONNECT";
-    const [tone, word, iconName, spins] = LOOKS[callout];
+    const callout = state.callout in LOOKS ? state.callout : state.phase === "lost" ? "LOST" : state.callout ? String(state.callout) : "CONNECT";
+    // A word this screen doesn't know yet still shows, in the calm colour.
+    const [tone, word, iconName, spins] = LOOKS[callout] || ["idle", callout, "robot", false];
     this.root.dataset.tone = tone;
     this.root.dataset.callout = callout;
     this.root.classList.toggle("spinning", spins);

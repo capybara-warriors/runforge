@@ -132,18 +132,23 @@ export class FakeHub extends HubBase {
   async _play(program, source) {
     if (!(await this._pause(program, 50))) return; // the hub takes a moment to start
     const marker = source.split("\n", 1)[0].trim();
-    if (marker.startsWith("# runforge:jog")) await this._jog(program, source);
-    else if (marker.startsWith("# runforge:run")) await this._testRun(program, source);
+    if (marker.startsWith("# runforge:jog")) await this._jog(program, source, "JOG READY");
+    else if (marker.startsWith("# runforge:debug")) await this._jog(program, source, "DEBUG READY");
     else if (marker.startsWith("# runforge:setup")) await this._setup(program);
     else await this._pause(program, 200); // some other program: it prints nothing and ends
     this._end(program);
   }
 
-  // --- # runforge:jog ------------------------------------------------------------
+  // --- # runforge:jog and # runforge:debug ----------------------------------------
 
   // A perfect robot, except that the gyro never lands on whole degrees. Prints what
-  // the real jog program prints, in the same number format.
-  async _jog(program, source) {
+  // the real jog program prints, in the same number format. The debug program is the
+  // jog program with more commands (one per kind of code line), so both are played
+  // here; a move takes about as long as it would on a robot at the speed last set.
+  async _jog(program, source, ready) {
+    const debug = ready === "DEBUG READY";
+    let speed = debug ? [350, 350] : [150, 90]; // mm/s and deg/s, as the S command sets them
+    const took = (amount, per) => Math.min(1500, Math.max(100, (Math.abs(amount) / per) * 1000));
     let distance = 0;
     let heading = 0;
     const gear = gearsFromSource(source); // motor turns per arm turn, C and D
@@ -155,14 +160,25 @@ export class FakeHub extends HubBase {
     this._say(program, "CALIBRATING");
     if (!(await this._pause(program, 1200))) return;
     this._say(program, "BAT 7900");
-    this._say(program, "JOG READY");
+    this._say(program, ready);
 
     for (;;) {
       const line = await this._nextLine(program);
       if (line === null) return;
       const cmd = line.trim().split(/\s+/);
       if (!cmd[0]) continue;
-      if (!(await this._pause(program, 100))) return; // the move takes a moment
+      const n1 = Number(cmd[1]) || 0;
+      const n2 = Number(cmd[2]) || 0;
+      // The move takes a moment: longer for a bigger one.
+      let ms = 100;
+      if (cmd[0] === "F") ms = took(n1, speed[0]);
+      else if (cmd[0] === "T") ms = took(n1, speed[1]);
+      else if (cmd[0] === "H") ms = took(nearest(n1, heading) - heading, speed[1]);
+      else if (cmd[0] === "R") ms = took((n1 * n2 * Math.PI) / 180, speed[0]);
+      else if (cmd[0] === "A") ms = took(Number(cmd[3]) || 0, Math.abs(n2) || 200);
+      else if (cmd[0] === "W") ms = Math.min(1500, Math.max(0, n1));
+      else if (cmd[0] === "S" || cmd[0] === "X") ms = 20;
+      if (!(await this._pause(program, ms))) return;
       if (cmd[0] === "Q") {
         this._say(program, "DONE");
         return;
@@ -179,6 +195,21 @@ export class FakeHub extends HubBase {
         distance += Number(cmd[1]) || 0;
       } else if (cmd[0] === "T") {
         heading += (Number(cmd[1]) || 0) * 1.013; // a real gyro never lands on whole degrees
+      } else if (cmd[0] === "H") {
+        // turn(n, absolute=True): the shortest way round to heading n, give or take
+        heading = nearest(n1, heading) + 0.3;
+      } else if (cmd[0] === "R") {
+        // arc(radius, angle): + radius curves right, - angle drives it backwards
+        distance += (Math.abs(n1) * n2 * Math.PI) / 180;
+        heading += (n1 > 0 ? 1 : -1) * n2;
+      } else if (cmd[0] === "S") {
+        if (n1 > 0 && n2 > 0) speed = [n1, n2];
+      } else if (cmd[0] === "GG") {
+        // set_gears(left, right): both motors are made again
+        for (const [p, text] of [["D", cmd[1]], ["C", cmd[2]]]) {
+          gear[p] = ratio(gearsFromText(text || "-"));
+          zero[p] = motor[p] - 77 * gear[p];
+        }
       } else if (cmd[0] === "M" && isArm) {
         const speed = Math.trunc(Number(cmd[2]) || 0);
         if (speed) spinning[port] = [speed, now];
@@ -190,38 +221,12 @@ export class FakeHub extends HubBase {
         gear[port] = ratio(gearsFromText(cmd[2] || "-"));
         zero[port] = motor[port] - 77 * gear[port];
       }
-      // (S changes the speed, which a pretend robot doesn't need.)
+      // (W waits and X lets go of the wheels: nothing to work out.)
       const arm = (p) => Math.trunc((motor[p] - zero[p]) / gear[p]);
       this._say(program, `AT ${Math.trunc(distance)} ${pyRound2(heading)} ${arm("C")} ${arm("D")}`);
       this._say(program, `BAT ${battery}`);
       battery = Math.max(7400, battery - 1);
     }
-  }
-
-  // --- # runforge:run ------------------------------------------------------------
-
-  // Walks through the program: says LINE n where the program would, and takes a while
-  // over each move, longer for bigger moves.
-  async _testRun(program, source) {
-    this._say(program, "CALIBRATING");
-    if (!(await this._pause(program, 1200))) return;
-    this._say(program, "BAT 7900");
-    this._say(program, "DRIVING");
-    const lines = source.split("\n");
-    // The moves start after print("DRIVING"); the helper functions above it (which
-    // also call run_angle) aren't moves.
-    const start = lines.findIndex((l) => /print\(\s*["']DRIVING["']\s*\)/.test(l));
-    for (const line of lines.slice(start + 1)) {
-      const mark = /print\(\s*["']LINE["']\s*,\s*(\d+)\s*\)/.exec(line);
-      if (mark) {
-        this._say(program, `LINE ${mark[1]}`);
-        continue;
-      }
-      const ms = moveTime(line);
-      if (ms !== null && !(await this._pause(program, ms))) return;
-    }
-    this._say(program, "BAT 7700");
-    this._say(program, "DONE");
   }
 
   // --- # runforge:setup ----------------------------------------------------------
@@ -438,19 +443,13 @@ function bracketed(text, i) {
   return null;
 }
 
-// How long one line's move takes (ms), or null if it isn't a move. Roughly the time
-// at test-run speed, never more than 1.5 s so a pretend run doesn't drag.
-function moveTime(line) {
-  const code = line.split("#", 1)[0];
-  const m = /\b(straight|turn|arc|run_angle)\s*\(([^)]*)\)/.exec(code);
-  if (!m) return null;
-  const numbers = (m[2].match(/-?\d+(?:\.\d+)?/g) || []).map((n) => Math.abs(Number(n)));
-  let seconds = 0.3; // numbers we can't see (a variable): a medium move
-  if (m[1] === "run_angle" && numbers.length >= 2 && numbers[0] > 0) seconds = numbers[1] / numbers[0];
-  else if (m[1] === "turn" && numbers.length) seconds = numbers[0] / 350;
-  else if (m[1] === "arc" && numbers.length >= 2) seconds = (numbers[0] * numbers[1] * Math.PI) / 180 / 350;
-  else if (numbers.length) seconds = numbers[0] / 350;
-  return Math.min(1500, Math.max(50, seconds * 1000));
+// The heading equal to target (give or take whole turns) that is nearest to where the
+// robot faces now: an absolute turn goes the short way round.
+function nearest(target, current) {
+  let angle = target;
+  while (angle - current > 180) angle -= 360;
+  while (angle - current < -180) angle += 360;
+  return angle;
 }
 
 // Python's round(x, 2), printed the way Python prints it: 5.06, 91.17, 0.0, -0.0.

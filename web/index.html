@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RunForge</title>
   <meta name="description" content="Drive your Pybricks robot with the arrow keys; RunForge writes the code to drive there again.">
-  <meta name="theme-color" content="#1B2A4A">
+  <meta name="theme-color" content="#0B1428">
+  <meta name="color-scheme" content="dark light">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="img/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/app.css">
@@ -19,15 +20,16 @@
     </header>
     <section id="banner" class="banner" aria-label="What the robot is doing"></section>
     <main id="drive" class="drive">
-      <section class="map-area" aria-label="Map">
-        <div id="map" class="map"></div>
-        <div id="attempts" class="attempts" aria-label="Attempts"></div>
-        <div id="readout" class="readout" aria-live="off"></div>
+      <section class="drive-col" aria-label="Map and driving">
+        <div class="map-area">
+          <div id="map" class="map"></div>
+          <div id="attempts" class="attempts" aria-label="Attempts"></div>
+          <div id="readout" class="readout" aria-live="off"></div>
+        </div>
+        <div id="controls" class="controls" aria-label="Step size"></div>
+        <p id="key-hints" class="key-hints" aria-label="Keys"></p>
       </section>
-      <section class="side" aria-label="Controls and code">
-        <div id="controls" class="controls"></div>
-        <div id="code" class="code-panel"></div>
-      </section>
+      <section id="code" class="code-panel" aria-label="The code"></section>
     </main>
     <aside id="hub-messages" class="hub-messages" hidden aria-live="polite"></aside>
   </div>

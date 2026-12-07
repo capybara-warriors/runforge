@@ -1,6 +1,6 @@
 # RunForge
 
-**Drive it · mark it · forge the code.** RunForge is a keyboard tool for [Pybricks](https://pybricks.com) robots (SPIKE Prime and Robot Inventor hubs). You drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, then re-runs that code so you can test whether it repeats.
+**Drive it · fix it · forge the code.** RunForge is a keyboard tool for [Pybricks](https://pybricks.com) robots (SPIKE Prime and Robot Inventor hubs). You drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, then runs that code a line at a time so you can see where it goes wrong and fix it.
 
 It was built for the Capybara Warriors' FIRST LEGO League season, and they're sharing it with other teams. The code is AI-written (Claude), and the coaches provide it the way they'd provide a laptop. What a team owns is how it uses the tool: where it drives, which attempts it compares, and which run it keeps because it repeats.
 
@@ -8,12 +8,17 @@ It was built for the Capybara Warriors' FIRST LEGO League season, and they're sh
 
 **Open [capybara-warriors.github.io/runforge](https://capybara-warriors.github.io/runforge/) in Chrome or Edge.** There is nothing to install and no account: it works on Windows, Mac, Chromebooks and Linux, the same way [Pybricks Code](https://code.pybricks.com) does, and it keeps working offline once it has loaded.
 
-You need a hub running **Pybricks firmware 3.3 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
+You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
 
 1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. RunForge wiggles each motor and asks what moved (the left wheel, rolling forward?), so there are no ports to look up. An optional calibration drive measures your wheels. The setup is saved in the browser; **Export** it from the settings to share one file with the rest of the team.
-2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it; pick how far each press goes with the step buttons (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
-3. **Done.** Press Enter. RunForge shows the code for what you drove: a few `straight()` and `turn()` lines.
-4. **Run it again.** Put the robot back on the launch spot and press Enter. It drives the code, so you can see whether it lands in the same place.
+2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it; pick how far each press goes with the step sizes (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
+3. **Done.** Press Enter. The code for what you drove is in the code panel: a few `straight()` and `turn()` lines.
+4. **Run it, and fix it.** Put the robot back on the launch spot. The code panel works like a debugger:
+   - **Run** (Enter) drives the code. **Step** (Space) drives one line and pauses. **Stop** (`x`) stops the robot at once.
+   - Click a line number to put a **breakpoint** there: Run pauses before that line.
+   - At a pause, the arrow keys nudge the robot, and what you nudge is written into the code right there. If the robot stopped 20 mm short, tap forward twice and `straight(200)` becomes `straight(220)`. Then Run or Step carries on with the rest.
+   - Click a line to **change it**: a number, a whole new line, or a note. A line with a mistake says what to fix and isn't used until it's right.
+   - **Back to start** (`r`) ends the run, so you can put the robot on the launch spot and try the fixed code from the top.
 5. **Copy it.** Three ways, depending on what your team already has:
    - **Just the moves**, to paste into a program you already have. The settings say what your program calls the robot and its motors.
    - **A complete program** that runs as pasted into Pybricks Code.
@@ -21,15 +26,20 @@ You need a hub running **Pybricks firmware 3.3 or newer** (install it at [code.p
 
 | Keys | What they do |
 |---|---|
-| ← ↑ → ↓ | drive (up/down = straight, left/right = turn) |
+| ← ↑ → ↓ | drive (up/down = straight, left/right = turn), while driving a new attempt and at a pause |
 | `[` `]` or `1`–`5` | step size |
 | `u` | undo the last move |
 | `#` | add a note to the code |
 | `m` | motor keys and back: ← → pick an attachment motor, ↑ ↓ turn it one step |
-| Enter | done · run it again |
+| Enter | done · run the code (or carry on from a pause) |
+| Space | step: run one line, then pause |
+| `x` | stop |
+| `r` | back to the start |
+| `b` | breakpoint on the picked line |
 | `n` | new attempt |
 | `c` | copy the code |
-| `x` | stop |
+
+The code a run can step through is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()` and `wait()` lines, and notes. The app comes in dark and light (it follows your computer; the settings can fix one).
 
 **Try it without a robot:** press "Try it without a robot" on the first screen, or open [capybara-warriors.github.io/runforge/?demo](https://capybara-warriors.github.io/runforge/?demo).
 

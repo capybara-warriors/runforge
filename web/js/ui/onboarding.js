@@ -217,7 +217,7 @@ export class Onboarding {
       { class: "ob-welcome" },
       // The team's pixel-art header, as on the driving screen.
       h("div", { class: "ob-hero" }, pixelCanvas(spritePixels(), 4, "The Capybara Warrior"), pixelCanvas(titlePixels("RUNFORGE"), 6, "RunForge")),
-      h("h1", {}, "Drive it. Mark it. Forge the code."),
+      h("h1", {}, "Drive it. Fix it. Forge the code."),
       h("p", { class: "lead" }, "Drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, and runs it to test if it repeats."),
       h(
         "div",

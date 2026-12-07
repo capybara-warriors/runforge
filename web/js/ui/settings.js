@@ -6,6 +6,7 @@
 import { DIRECTIONS, PORT_LETTERS, exportText, importText, normalize, validate } from "../core/config.js";
 import { confirmBox, openDialog, toast } from "./dialogs.js";
 import { download, h, icon, pickFile } from "./dom.js";
+import { THEMES, setTheme, themeSetting } from "./theme.js";
 
 const copy = (v) => JSON.parse(JSON.stringify(v));
 
@@ -142,6 +143,26 @@ export function openSettings(app, { errors = [] } = {}) {
     h("label", { class: "switch-row" }, arcs, h("span", {}, h("strong", {}, "Smooth arcs"), h("small", {}, "Mark must-hit spots with p, and get a second version of the code that swoops through them with arc()."))),
   );
 
+  // ---- dark or light (this browser only: not part of the setup file)
+  const THEME_WORDS = { auto: "Auto", dark: "Dark", light: "Light" };
+  const themeBar = h("div", { class: "segmented theme-switch", role: "group", "aria-label": "Colours" });
+  const drawTheme = () => {
+    const now = themeSetting();
+    themeBar.replaceChildren(
+      ...THEMES.map((t) =>
+        h("button", { type: "button", class: "seg", "data-theme-choice": t, "aria-pressed": String(t === now), onclick: () => (setTheme(t), drawTheme()) }, THEME_WORDS[t]),
+      ),
+    );
+  };
+  drawTheme();
+  const themeSection = h(
+    "section",
+    { class: "settings-section" },
+    h("h3", {}, "Colours"),
+    themeBar,
+    h("p", { class: "hint" }, "Auto is dark, unless this computer is set to light. Saved in this browser only."),
+  );
+
   // ---- saved attachments
   const savedList = h("ul", { class: "saved-list" });
   const renderSaved = () => {
@@ -225,6 +246,7 @@ export function openSettings(app, { errors = [] } = {}) {
       errorBox,
       steps,
       arcSection,
+      themeSection,
       h("section", { class: "settings-section" }, h("label", { class: "field" }, h("span", { class: "field-label" }, "Team name"), team)),
       motors,
       names,

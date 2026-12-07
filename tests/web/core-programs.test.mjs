@@ -7,11 +7,14 @@ import { compileFile, compileProgram } from "../../web/js/hub/compiler.js";
 import { INTERNAL_NAMES, mergeMotors, namesFromConfig, arcCode, stepsCode } from "../../web/js/core/codegen.js";
 import { defaults } from "../../web/js/core/config.js";
 import {
+  JOG_SPEED,
+  RUN_SETTINGS,
+  RUN_SPEED,
   STARTER_NAMES,
   completeProgram,
+  debugProgram,
   jogProgram,
   movesText,
-  runProgram,
   setupCode,
   setupProbeProgram,
   starterKit,
@@ -114,44 +117,103 @@ test("setup code: internal names always, None for a missing attachment, no Names
   assert.ok(setupCode(CONFIGS["ports E and F"]).includes("55.3, 128.3)"));
 });
 
-// ---------------------------------------------------------------- test runs
-
-const RUN_LINES = {
-  "steps with gears": BUSY_CASE.steps,
-  "arc with gears": BUSY_CASE.arc,
-  "steps with spots": SPOTS_CASE.steps,
-  "arc with spots": SPOTS_CASE.arc,
-  "notes": NOTES_CASE.steps,
-  "sharp corner notes": SHARP_CASE.arc,
-  "nothing": [],
-};
+// ---------------------------------------------------------------- the debugger
 
 for (const [cfgName, cfg] of Object.entries(CONFIGS)) {
-  for (const [name, lines] of Object.entries(RUN_LINES)) {
-    test(`run program compiles: ${cfgName}, ${name}`, async () => {
-      const src = runProgram(cfg, lines);
-      assert.ok(src.startsWith("# runforge:run\n"));
-      await compiles(src);
-    });
-  }
+  test(`debug program compiles: ${cfgName}`, async () => {
+    const src = debugProgram(cfg);
+    assert.ok(src.startsWith("# runforge:debug\n"), "the marker is the first line");
+    await compiles(src);
+    await compileProgram(src);
+  });
 }
 
-test("run program: LINE before each real line, in order, and the ending", () => {
-  const lines = BUSY_CASE.steps.concat(["# a note at the end"]);
-  const src = runProgram(CONFIGS.default, lines);
-  const after = src.slice(src.indexOf('print("DRIVING")'));
-  const marks = [...after.matchAll(/print\("LINE", (\d+)\)\n(.*)/g)];
-  const real = lines.map((l, i) => [i, l]).filter(([, l]) => !l.startsWith("#"));
-  assert.deepEqual(marks.map((m) => [Number(m[1]), m[2]]), real);
-  assert.ok(after.includes("# a note at the end"));
-  assert.ok(src.includes(
-    "robot.settings(straight_speed=350, straight_acceleration=700, turn_rate=350, turn_acceleration=700)\nprint(\"DRIVING\")",
-  ));
-  const end = after.slice(after.lastIndexOf("left_arm.run_angle"));
-  assert.ok(/robot\.stop\(\)[^\n]*\nprint\("BAT", hub\.battery\.voltage\(\)\)[^\n]*\nprint\("DONE"\)\n$/.test(end), end);
-  assert.ok(!src.includes("multitask") && !src.includes("for cmd in commands()"));
-  const gyro = ["CALIBRATING", "robot.reset()", "Color.GREEN", '"BAT"', "DRIVING"].map((s) => src.indexOf(s));
-  assert.deepEqual([...gyro].sort((a, b) => a - b), gyro);
+test("debug program: the gyro wait, then DEBUG READY, then one command at a time", () => {
+  const src = debugProgram(CONFIGS.default);
+  for (const needed of [
+    'print("CALIBRATING")',
+    "while not hub.imu.ready():",
+    "hub.light.on(Color.RED)",
+    "wait(200)",
+    "robot.reset()",
+    "hub.light.on(Color.GREEN)",
+    'print("BAT", hub.battery.voltage())',
+    `speed(${RUN_SPEED.mm}, ${RUN_SPEED.deg})`,
+    'print("DEBUG READY")',
+    "for cmd in commands():",
+    'print("ERR", e)',
+    'print("AT", robot.distance(), robot.angle(), turned("C"), turned("D"))',
+    'print("DONE")',
+  ]) {
+    assert.ok(src.includes(needed), needed);
+  }
+  // red light, reset, green, battery, run speed, then DEBUG READY
+  const order = ["hub.imu.ready()", "wait(200)", "robot.reset()", "Color.GREEN", '"BAT"', `speed(${RUN_SPEED.mm}`, "DEBUG READY", "for cmd in commands()"]
+    .map((s) => src.indexOf(s));
+  assert.ok(order.every((i) => i >= 0), String(order));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  // robot.reset() runs once, at the green light: never again while the program runs
+  assert.equal(src.split("robot.reset()").length - 1, 1);
+  // the hub never holds the code: no robot moves outside the command handler
+  assert.ok(!src.includes("JOG READY") && !src.includes("LINE"));
+});
+
+test("debug program: every command of the protocol, and the line it stands for", () => {
+  const src = debugProgram(CONFIGS.default);
+  const handler = src.slice(src.indexOf("def do(cmd):"), src.indexOf('print("DEBUG READY")'));
+  const commands = {
+    F: "robot.straight(float(cmd[1]))",
+    T: "robot.turn(float(cmd[1]))",
+    H: "robot.turn(int(cmd[1]), absolute=True)",
+    R: "robot.arc(radius=int(cmd[1]), angle=int(cmd[2]))",
+    A: "spin(cmd[1], int(cmd[2]), float(cmd[3]))",
+    GG: "_set_gears(gears_from(cmd[1]), gears_from(cmd[2]))",
+    G: "gear(cmd[1], gears_from(cmd[2]))",
+    W: "wait(int(cmd[1]))",
+    S: "speed(int(cmd[1]), int(cmd[2]))",
+    X: "robot.stop()",
+  };
+  for (const [cmd, does] of Object.entries(commands)) {
+    const at = handler.indexOf(`cmd[0] == "${cmd}":`);
+    assert.ok(at >= 0, `handles ${cmd}`);
+    const body = handler.slice(at).split("\n")[1].trim();
+    assert.ok(body.startsWith(does), `${cmd} does ${does}, not ${body}`);
+  }
+  // GG is left then right: _set_gears(left, right)
+  assert.ok(src.includes("def _set_gears(left=None, right=None):"));
+  // Q ends the loop; a failing command prints ERR and still answers AT
+  const loop = src.slice(src.indexOf("for cmd in commands():"));
+  assert.match(loop, /if cmd\[0\] == "Q":\n\s+break/);
+  const tryAt = loop.indexOf("try:");
+  const errAt = loop.indexOf('print("ERR", e)');
+  const atAt = loop.indexOf('print("AT"');
+  assert.ok(tryAt >= 0 && tryAt < errAt && errAt < atAt, "ERR comes before AT");
+  assert.ok(loop.indexOf('print("BAT"') > atAt, "then BAT");
+  assert.ok(loop.indexOf("robot.stop()") > atAt && loop.trim().endsWith('print("DONE")'));
+});
+
+test("debug program: run speed matches the copied code's speed; jog speed is the jog's", () => {
+  assert.deepEqual({ ...RUN_SPEED }, { mm: 350, deg: 350 });
+  assert.ok(Object.isFrozen(RUN_SPEED));
+  assert.ok(RUN_SETTINGS.includes(`straight_speed=${RUN_SPEED.mm}`) && RUN_SETTINGS.includes(`turn_rate=${RUN_SPEED.deg}`));
+  assert.ok(RUN_SETTINGS.includes(`straight_acceleration=${2 * RUN_SPEED.mm}`) && RUN_SETTINGS.includes(`turn_acceleration=${2 * RUN_SPEED.deg}`));
+  assert.deepEqual({ ...JOG_SPEED }, { mm: 150, deg: 90 });
+  // the debug program starts at run speed, with no gears: the code puts its own on
+  const src = debugProgram(CONFIGS.default);
+  assert.ok(!src.includes(`speed(${JOG_SPEED.mm}, ${JOG_SPEED.deg})`));
+  assert.ok(!/^_set_gears\(/m.test(src), "no gears at the start");
+});
+
+test("debug program: the robot's hardware from the setup, internal names always", () => {
+  const cfg = config((c) => {
+    c.attachments.left = null;
+    c.names = { robot: "bot.robot", left: "bot.l", right: "bot.r", gears: "bot.g" };
+  });
+  const src = debugProgram(cfg);
+  assert.ok(src.includes(setupCode(cfg)));
+  assert.ok(src.includes("PORTS = dict(C=(Port.C, Direction.COUNTERCLOCKWISE), D=None)"));
+  assert.ok(!/\bbot\./.test(src));
+  assert.ok(debugProgram(CONFIGS["ports E and F"]).includes("Motor(Port.E, Direction.CLOCKWISE), Motor(Port.F, Direction.COUNTERCLOCKWISE), 55.3, 128.3)"));
 });
 
 // ---------------------------------------------------------------- setup probe

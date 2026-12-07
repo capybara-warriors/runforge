@@ -143,8 +143,10 @@ export function spotNote(number, name) {
 // The moves the robot really made, as code: runs of steps become one straight(), runs of
 // turns one turn() to the heading the gyro reported, in whole degrees (the hub drops the
 // decimals anyway: turn(40.9) is turn(40) to it, so round it here). Motor moves,
-// must-hit spots and notes come out where they happened.
-export function stepsCode(moves, names = INTERNAL_NAMES) {
+// must-hit spots and notes come out where they happened. startGears = the gears already
+// on when these moves begin (none at the start of a run; moves jogged in at a pause
+// begin with whatever the code before them put on).
+export function stepsCode(moves, names = INTERNAL_NAMES, startGears = {}) {
   const merged = [];
   for (const move of mergeMotors(moves)) {
     const last = merged[merged.length - 1];
@@ -155,7 +157,7 @@ export function stepsCode(moves, names = INTERNAL_NAMES) {
     }
   }
   const lines = [];
-  const emitted = { gears: {} };
+  const emitted = { gears: onlyAttached(startGears) };
   let spot = 0;
   for (const move of merged) {
     if (move[0] === "F" && Math.abs(move[1]) >= 1) lines.push(`${names.robot}.straight(${pyFormat0(move[1])})`);

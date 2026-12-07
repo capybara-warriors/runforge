@@ -1,5 +1,5 @@
-// The app without a screen: the connection, the jog (pose, queue, undo), the attempts
-// and the test runs. The screen calls its methods and redraws on "change". A port of
+// The app without a screen: the connection, the jog (pose, queue, undo), the attempts,
+// their code and the debugger that runs it a line at a time. The screen calls its methods and redraws on "change". A port of
 // the state machine in src/runforge/app.py (handle, jog_line, jog_send, jog_undo,
 // jog_finish, start, start_jog, drive, set_running, dropped, the motor keys...), minus
 // speeds, music, tap-to-spin and the text box, which the web app doesn't have.
@@ -7,10 +7,11 @@
 // Everything the hub does arrives through the Hub interface in web/DESIGN.md, so the
 // pretend hub and a real one are the same to this file.
 
-import { INTERNAL_NAMES, arcCode, gearsOk, mergeMotors, namesFromConfig, ratio, stepsCode, trains } from "./codegen.js";
+import { INTERNAL_NAMES, arcCode, gearsOk, mergeMotors, namesFromConfig, ratio, simulate, stepsCode, trains } from "./codegen.js";
 import { defaults, loadAttempts, saveAttempts } from "./config.js";
+import { displayLine, isCodeLine, mergeLines, parseLine, renderLine, wireCommand } from "./lines.js";
 import { pyRound } from "./path_math.js";
-import { JOG_SPEED, jogProgram, runProgram } from "./programs.js";
+import { JOG_SPEED, RUN_SPEED, debugProgram, jogProgram } from "./programs.js";
 
 export { JOG_SPEED };
 
@@ -39,7 +40,8 @@ function battery(mv) {
 
 const clone = (value) => (value === undefined ? value : JSON.parse(JSON.stringify(value)));
 const sameCmd = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-const isCode = (line) => line.trim() !== "" && !line.trim().startsWith("#");
+const isCode = isCodeLine;
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const round1 = (x) => {
   const r = Math.round(x * 10) / 10;
   return r === 0 ? 0 : r;
@@ -54,12 +56,15 @@ export class Session {
     this._hub = null;
     this._unsubscribe = [];
     // mode = what the hub program is (Python's state["mode"]): "idle", "jog" (the jog
-    // program, until done), "jogged" (the jog program ending after done), "run".
+    // program, until done), "jogged" (the jog program ending after done), "debug" (the
+    // debug program: an attempt's code, a line at a time).
     this._mode = "idle";
     this._running = false; // the hub says a program is running
     this._userLeft = false; // disconnect() was asked for: the drop that follows isn't a loss
     this._changeQueued = false;
-    this._runIndex = null; // the attempt the test run is driving
+    this._runIndex = null; // the attempt the debugger is running
+    this._dbg = null; // the debugger's own notes while state.debug is set (see _debugStart)
+    this._dbgEnding = null; // why the debug program is being ended: "restart", "quiet" or null
     const attempts = storage ? loadAttempts(storage) : [];
     this.state = {
       phase: "disconnected",
@@ -79,7 +84,7 @@ export class Session {
       jog: { moves: [], pose: [0, 0, 0], trail: [[0, 0]], busy: false, waiting: 0 },
       attempts,
       selected: attempts.length ? attempts.length - 1 : null,
-      run: null,
+      debug: null, // see "The debugger" in web/DESIGN.md
       lastKind: "steps",
       errors: [],
     };
@@ -175,6 +180,7 @@ export class Session {
 
   select(index) {
     if (index === null || (Number.isInteger(index) && index >= 0 && index < this._attempts.length)) {
+      if (this.state.debug && this.state.debug.index !== index) this._quitDebug("quiet"); // its code isn't on screen any more
       this.state.selected = index;
       if (index !== null) this._say(null, `Picked attempt ${this._attempts[index].letter}.`);
       this._changed();
@@ -188,6 +194,7 @@ export class Session {
   }
 
   clearAll() {
+    if (this.state.debug) this._quitDebug("quiet");
     this._attempts.length = 0;
     this.state.selected = null;
     this._saveAttempts();
@@ -199,11 +206,157 @@ export class Session {
     return this.state.selected === null ? [] : this.codeFor(this.state.selected, kind, names);
   }
 
+  // An attempt's code starts as what its moves make. The first edit (typed, or jogged
+  // in at a pause) makes it the attempt's own list of lines: attempt.code[kind], kept
+  // in RunForge's own names and shown in the team's.
   codeFor(index, kind, names = namesFromConfig(this.config)) {
     const attempt = this._attempts[index];
     if (!attempt) return [];
-    if (kind === "arc") return this.config.arcs ? arcCode(mergeMotors(attempt.moves), attempt.pose, names) : [];
+    if (kind === "arc" && !this.config.arcs) return [];
+    const own = attempt.code && attempt.code[kind];
+    if (own) return own.map((line) => displayLine(line, names));
+    if (kind === "arc") return arcCode(mergeMotors(attempt.moves), attempt.pose, names);
     return stepsCode(attempt.moves, names);
+  }
+
+  _kind(kind) {
+    if (this.state.debug) return this.state.debug.kind;
+    return (kind || this.state.lastKind) === "arc" && this.config.arcs ? "arc" : "steps";
+  }
+
+  isEdited(kind) {
+    const attempt = this._attempts[this.state.selected];
+    return Boolean(attempt && attempt.code && attempt.code[this._kind(kind)]);
+  }
+
+  // The selected attempt's own lines for this kind of code, made from its moves the
+  // first time they are needed. null if there is no attempt.
+  _ownLines(kind) {
+    const index = this.state.selected;
+    const attempt = this._attempts[index];
+    if (!attempt) return null;
+    if (!attempt.code) attempt.code = {};
+    if (!attempt.code[kind]) attempt.code[kind] = this.codeFor(index, kind, INTERNAL_NAMES);
+    return attempt.code[kind];
+  }
+
+  breaks(kind) {
+    const attempt = this._attempts[this.state.selected];
+    return ((attempt && attempt.breaks && attempt.breaks[this._kind(kind)]) || []).slice();
+  }
+
+  _setBreaks(kind, list) {
+    const attempt = this._attempts[this.state.selected];
+    if (!attempt) return;
+    attempt.breaks = { ...(attempt.breaks || {}), [kind]: [...new Set(list)].sort((a, b) => a - b) };
+  }
+
+  // A breakpoint pauses the run before its line. On a note or an empty line it lands
+  // on the next line that does something.
+  toggleBreak(i, kind) {
+    const k = this._kind(kind);
+    const lines = this.codeFor(this.state.selected, k, INTERNAL_NAMES);
+    let at = Math.trunc(i);
+    while (at >= 0 && at < lines.length && !isCode(lines[at])) at++;
+    if (!(at >= 0 && at < lines.length)) return false;
+    this._settleJogged(); // the line numbers are fixed from here: u can't move them any more
+    const now = this.breaks(k);
+    this._setBreaks(k, now.includes(at) ? now.filter((b) => b !== at) : [...now, at]);
+    this._saveAttempts();
+    this._changed();
+    return true;
+  }
+
+  // Is this line something the debugger can run? For checking while it is typed.
+  checkLine(text) {
+    const parsed = parseLine(text, namesFromConfig(this.config));
+    return parsed.ok ? { ok: true } : { ok: false, error: parsed.error };
+  }
+
+  // Why the code can't be changed right now, or null if it can.
+  _codeLocked() {
+    if (this.state.selected === null) return "Drive an attempt first: then its code can be changed.";
+    if (this._mode === "jog" && this._running) return "Finish this drive first (Enter), then change the code.";
+    const dbg = this.state.debug;
+    // A speed change or letting go of the wheels moves nothing: only real moves lock the code.
+    const moving = (word) => word && word !== "S" && word !== "X";
+    if ((dbg && dbg.status !== "paused" && dbg.status !== "finished") || moving(this._jog.busy) || this._jog.queue.some((q) => moving(q[0]))) {
+      return "Wait until the robot stops, then change the code.";
+    }
+    return null;
+  }
+
+  // One typed line, checked: { ok: true, line } in RunForge's own names, or { ok: false, error }.
+  _typed(text) {
+    const locked = this._codeLocked();
+    if (locked) return { ok: false, error: locked };
+    const parsed = parseLine(text, namesFromConfig(this.config));
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    return { ok: true, line: renderLine(parsed.stmt, INTERNAL_NAMES) };
+  }
+
+  _codeChanged() {
+    this._saveAttempts();
+    this._changed();
+  }
+
+  editLine(i, text, kind) {
+    const typed = this._typed(text);
+    if (!typed.ok) return typed;
+    const k = this._kind(kind);
+    this._settleJogged();
+    const lines = this._ownLines(k);
+    if (!(Number.isInteger(i) && i >= 0 && i < lines.length)) return { ok: false, error: "That line isn't there any more." };
+    lines[i] = typed.line;
+    if (!isCode(typed.line)) this._setBreaks(k, this.breaks(k).filter((b) => b !== i));
+    this._codeChanged();
+    return { ok: true };
+  }
+
+  // Insert before line i (i = how many lines there are adds one at the end).
+  insertLine(i, text, kind) {
+    const typed = this._typed(text);
+    if (!typed.ok) return typed;
+    const k = this._kind(kind);
+    this._settleJogged();
+    const lines = this._ownLines(k);
+    if (!(Number.isInteger(i) && i >= 0 && i <= lines.length)) return { ok: false, error: "That line isn't there any more." };
+    lines.splice(i, 0, typed.line);
+    this._setBreaks(k, this.breaks(k).map((b) => (b >= i ? b + 1 : b)));
+    const dbg = this.state.debug;
+    if (dbg && i < dbg.cursor) dbg.cursor += 1; // a line added above where the robot is has not been run
+    this._codeChanged();
+    return { ok: true };
+  }
+
+  deleteLine(i, kind) {
+    if (this._codeLocked()) {
+      this._say(null, this._codeLocked());
+      return false;
+    }
+    const k = this._kind(kind);
+    this._settleJogged();
+    const lines = this._ownLines(k);
+    if (!(Number.isInteger(i) && i >= 0 && i < lines.length)) return false;
+    lines.splice(i, 1);
+    this._setBreaks(k, this.breaks(k).filter((b) => b !== i).map((b) => (b > i ? b - 1 : b)));
+    const dbg = this.state.debug;
+    if (dbg && i < dbg.cursor) dbg.cursor -= 1;
+    this._codeChanged();
+    return true;
+  }
+
+  // Throw the edits away: the code is what the attempt's moves make again.
+  revertCode(kind) {
+    const k = this._kind(kind);
+    const attempt = this._attempts[this.state.selected];
+    if (!attempt || !attempt.code || !attempt.code[k]) return false;
+    if (this.state.debug) this._quitDebug("restart"); // the line numbers on the hub's side are about to change
+    delete attempt.code[k];
+    if (attempt.breaks) delete attempt.breaks[k];
+    this._codeChanged();
+    this._say(null, `Attempt ${attempt.letter}'s code is back to what was driven.`);
+    return true;
   }
 
   // ---------------------------------------------------------------- the connection
@@ -313,6 +466,9 @@ export class Session {
   _reset() {
     this._mode = "idle";
     this._running = false;
+    this.state.debug = null;
+    this._dbg = null;
+    this._dbgEnding = null;
     this._jog.busy = null;
     this._jog.queue = [];
     this._syncJog();
@@ -337,6 +493,8 @@ export class Session {
       this._say("STOPPED", "Something went wrong talking to the hub: see the errors.");
     }
     this._mode = "idle";
+    this.state.debug = null;
+    this._dbg = null;
     this.state.phase = this._connected() ? "ready" : "lost";
     this._changed();
   }
@@ -401,16 +559,33 @@ export class Session {
         "STOPPED",
         kept
           ? `Stopped before Done: what it drove so far is kept as attempt ${kept.letter}.`
-          : "Stopped. Press New attempt to drive again.",
+          : "Stopped. Press n to drive again.",
       );
     } else if (this._mode === "jogged") {
       this.state.phase = "ready"; // done() already said "saved"
       this._changed();
-    } else if (this._mode === "run") {
+    } else if (this._mode === "debug") {
+      // The debug program ended: Stop, Back to start, the hub's button, or a crash.
+      const dbg = this.state.debug;
+      const why = this._dbgEnding;
+      this._mode = "idle";
+      this.state.debug = null;
+      this._dbg = null;
+      this._dbgEnding = null;
+      this.state.jog.moves = [];
       this.state.phase = "ready";
-      if (this.state.callout !== "DONE") this._say("STOPPED", "Stopped.");
+      if (why === "restart") {
+        this._say("READY", "Back at the start. Put the robot on the launch spot, then press Enter to run or Space to step.");
+      } else if (why !== "quiet") {
+        const where = dbg && dbg.status !== "starting" && dbg.status !== "finished" ? ` at line ${Math.min(dbg.current ?? dbg.cursor, this._lineCount(dbg) - 1) + 1}` : "";
+        this._say("STOPPED", `Stopped${where}. Put the robot back on the launch spot: Enter runs from the top.`);
+      }
       this._changed();
     }
+  }
+
+  _lineCount(dbg) {
+    return this.codeFor(dbg.index, dbg.kind, INTERNAL_NAMES).length;
   }
 
   // The jog program stopped before Done. The Python app threw those moves away; here
@@ -426,15 +601,21 @@ export class Session {
     const mode = this._mode;
     if (mode === "jog" && (word === "JOG READY" || word.startsWith("AT "))) {
       this._jogLine(word);
+    } else if (mode === "debug" && word === "DEBUG READY") {
+      this._debugReady();
+    } else if (mode === "debug" && word.startsWith("AT ")) {
+      this._jogLine(word);
+    } else if (mode === "debug" && word.startsWith("ERR")) {
+      if (this._dbg) this._dbg.err = word.slice(3).trim() || "something went wrong";
     } else if (word.startsWith("BAT ")) {
       const mv = parseInt(word.split(/\s+/)[1], 10);
       if (Number.isFinite(mv)) this.state.battery = battery(mv);
       this._changed();
     } else if (word.startsWith("PROGRAM")) {
       // a pretend hub saying what it was sent
-    } else if (mode === "jog" && word.startsWith("No motor plugged into port")) {
+    } else if ((mode === "jog" || mode === "debug") && word.startsWith("No motor plugged into port")) {
       this._jog.noMotor = true; // the next AT is for a motor that isn't there
-    } else if ((mode === "jog" || mode === "run") && word === "CALIBRATING") {
+    } else if ((mode === "jog" || mode === "debug") && word === "CALIBRATING") {
       this.state.phase = "calibrating";
       this._say("HANDS OFF", "The gyro is getting ready. Hands off until the light is green.");
     } else if (mode === "jog" && word === "DONE") {
@@ -442,17 +623,8 @@ export class Session {
     } else if (mode === "jogged" && word === "DONE") {
       this.state.phase = "ready";
       this._changed();
-    } else if (mode === "run" && word === "DRIVING") {
-      const run = this.state.run;
-      this.state.phase = "driving";
-      this._say("DRIVING", `Driving attempt ${this._runLetter()} ${run ? run.kind : ""} code, run ${run ? run.count : ""}.`);
-    } else if (mode === "run" && /^LINE \d+$/.test(word)) {
-      if (this.state.run) this.state.run.line = parseInt(word.slice(5), 10);
-      this._changed();
-    } else if (mode === "run" && word === "DONE") {
-      const run = this.state.run;
-      this.state.phase = "ready";
-      this._say("DONE", `Attempt ${this._runLetter()} ${run ? run.kind : ""} run ${run ? run.count : ""} done! Run it again, or start a new attempt.`);
+    } else if (mode === "debug" && word === "DONE") {
+      // the debug program ending: running = false says the rest
     } else if (word.startsWith("AT ") || word === "JOG READY") {
       // a late reply from a jog that has already ended: nothing to do
     } else if (line.includes("program was stopped")) {
@@ -467,6 +639,12 @@ export class Session {
     return a ? a.letter : "";
   }
 
+  // The gears on the attachment motors right now: what the jog picked, or in a debug
+  // run what the code has put on so far.
+  _gearsNow() {
+    return this._mode === "debug" && this._dbg ? this._dbg.gears : this.state.attach;
+  }
+
   // ---------------------------------------------------------------- the jog
 
   _syncJog() {
@@ -479,11 +657,21 @@ export class Session {
     return this._mode === "jog" && this._connected();
   }
 
-  // Moves only go once the green light is on and the jog program listens.
+  // The arrow keys also work at a pause in a debug run (and after its last line).
+  _pausedRun() {
+    return this._mode === "debug" && this._connected() && this.state.phase === "paused" && Boolean(this.state.debug);
+  }
+
+  // Moves only go once the green light is on and the hub program listens.
   _canDrive() {
     if (this._jogging() && this.state.phase === "jog") return true;
+    if (this._pausedRun()) {
+      this._startJogging();
+      return true;
+    }
     if (this._jogging()) this._say(null, "Wait for the green light, then drive.");
-    else this._say(null, "Press New attempt to drive.");
+    else if (this._mode === "debug" && this.state.debug) this._say(null, "The arrow keys work when the run is paused: press Space to pause after this line.");
+    else this._say(null, "Press n to start a new attempt, then drive.");
     return false;
   }
 
@@ -492,7 +680,7 @@ export class Session {
   }
 
   _jogStatus() {
-    return `Attempt ${this.nextLetter()}: drive with the arrows${this.config.arcs ? ", mark the spots it must hit" : ""}, then press Done when it's there.`;
+    return `Attempt ${this.nextLetter()}: drive with the arrows${this.config.arcs ? ", mark the spots it must hit" : ""}, then press Enter when it's there.`;
   }
 
   // The hub finished a move: note where it is, then send the next waiting one.
@@ -524,17 +712,29 @@ export class Session {
       jog.moves.push(["T", h, pose[2]]);
     } else if (kind === "A") {
       const port = sent[1];
+      const gears = this._gearsNow();
       if (this._jog.noMotor) {
         this._say(null, `Nothing turned: there's no motor plugged into the ${SIDE[port]} attachment port.`);
       } else {
         // the degrees asked for, so the code gets clean numbers
-        jog.moves.push(["M", port, sent[3], pose.slice(), sent[2], clone(this.state.attach)]);
-        this._say(null, `Motor ${this._portName(port)} turned ${sent[3]}°${this.state.attach[port] ? " at the arm" : ""}: that's in the code now (Undo takes it back).`);
+        jog.moves.push(["M", port, sent[3], pose.slice(), sent[2], clone(gears)]);
+        this._say(null, `Motor ${this._portName(port)} turned ${sent[3]}°${gears[port] ? " at the arm" : ""}: that's in the code now (u takes it back).`);
       }
     }
+    const noMotor = this._jog.noMotor;
     this._jog.noMotor = false;
     this._jog.d = d;
     pose[2] = h;
+    if (this._mode === "debug") {
+      if (kind === "L") this._lineDone(noMotor);
+      else if (kind === "S" && this._dbg && this._dbg.lineWaiting) this._sendLine();
+      else if (["F", "T", "A", "U"].includes(kind)) this._writeJogged();
+      if (kind !== "L" && this._dbg && this._dbg.err) {
+        // an arrow-key move the hub couldn't do: say so now, not on the next code line
+        this._say(null, `The hub couldn't do that: ${this._dbg.err}.`);
+        this._dbg.err = null;
+      }
+    }
     this._jogNext();
     this._syncJog();
   }
@@ -576,13 +776,13 @@ export class Session {
       this._say(null, "Connect to the hub first.");
       return false;
     }
+    if (this.state.debug) this._dbgEnding = "quiet";
     return this._start(jogProgram(this.config, this.state.attach), "jog", () => {
       const jog = this.state.jog;
       jog.moves = [];
       jog.pose = [0, 0, 0];
       jog.trail = [[0, 0]];
       this._jog = { d: 0, busy: null, sent: null, queue: [], noMotor: false };
-      this.state.run = null;
       this._syncJog();
       return `Sending the jog program for attempt ${this.nextLetter()}... then hands off until the light is green.`;
     });
@@ -754,7 +954,8 @@ export class Session {
 
   // A note for the code about where the robot is now.
   note(text) {
-    if (!this._jogging()) {
+    const paused = this._pausedRun();
+    if (!this._jogging() && !paused) {
       this._say(null, "Start an attempt, then add notes as you drive.");
       return false;
     }
@@ -763,7 +964,9 @@ export class Session {
       this._say(null, "No note added.");
       return false;
     }
+    if (paused) this._startJogging(false);
     this.state.jog.moves.push(["#", clean]);
+    if (paused) this._writeJogged();
     this._say(null, `Note added: # ${clean}`);
     return true;
   }
@@ -772,8 +975,14 @@ export class Session {
   // (turns back to the heading it had, or runs the motor back), and it comes out of the
   // code. Like the arrows, only one press waits while the robot is moving.
   async undo() {
-    if (!this._jogging() || this.state.phase !== "jog") return;
+    const paused = this._pausedRun();
+    if (!(this._jogging() && this.state.phase === "jog") && !paused) return;
     const jog = this.state.jog;
+    if (paused && !this._jog.busy && !(this._dbg.jogging && jog.moves.length)) {
+      this._say(null, "Nothing to undo here: u takes back the moves the arrow keys made at this pause.");
+      this._jogNext();
+      return;
+    }
     if (this._jog.busy) {
       if (!this._jog.queue.some((q) => q[0] === "UNDO")) this._jog.queue.push(["UNDO"]);
       this._syncJog();
@@ -797,7 +1006,7 @@ export class Session {
     if (entry[0] === "M") {
       // If the gears on that motor changed since, the same turn is a different number now.
       const port = entry[1];
-      const back = (-entry[2] * ratio(entry[5][port])) / ratio(this.state.attach[port]);
+      const back = (-entry[2] * ratio(entry[5][port])) / ratio(this._gearsNow()[port]);
       this._say(null, `Undo: turning motor ${this._portName(port)} back ${-pyRound(back)}°.`);
       return this._send(["A", port, entry[4], pyRound(back)], "U");
     }
@@ -806,15 +1015,17 @@ export class Session {
     } else {
       this._say(null, `Undid the note "${entry[1]}".`);
     }
+    if (paused) this._writeJogged();
     this._jogNext(); // nothing was sent, so nothing will answer: hand on to whatever is waiting
   }
 
   // Resolves once the robot has done every move it was sent (or after ms).
   _whenIdle(ms) {
+    const mode = this._mode;
     return new Promise((resolve) => {
       const started = Date.now();
       const check = () => {
-        if (!(this._jog.busy || this._jog.queue.length) || Date.now() - started > ms || this._mode !== "jog") resolve();
+        if (!(this._jog.busy || this._jog.queue.length) || Date.now() - started > ms || this._mode !== mode) resolve();
         else setTimeout(check, 20);
       };
       check();
@@ -824,7 +1035,7 @@ export class Session {
   // Done: keep this drive as an attempt and end the jog program.
   async done() {
     if (!this._jogging() || !this._running) {
-      this._say(null, "Nothing to finish: press New attempt to drive.");
+      this._say(null, "Nothing to finish: press n to start a new attempt.");
       return;
     }
     await this._whenIdle(5000); // let the last move land first, so it's in the code
@@ -832,58 +1043,314 @@ export class Session {
     this._mode = "jogged";
     const jog = this.state.jog;
     if (!jog.moves.length) {
-      this._say("READY", "Nothing was driven, so no attempt was saved. Press New attempt to try again.");
+      this._say("READY", "Nothing was driven, so no attempt was saved. Press n to try again.");
     } else {
       const attempt = this._finish(false);
       const spots = attempt.moves.filter((m) => m[0] === "P").length;
       this._say(
         "READY",
-        `Attempt ${attempt.letter} saved${this.config.arcs ? ` with ${spots} must-hit spot${spots === 1 ? "" : "s"}` : ""}. Put the robot on the launch spot and press Run.`,
+        `Attempt ${attempt.letter} saved${this.config.arcs ? ` with ${spots} must-hit spot${spots === 1 ? "" : "s"}` : ""}. Put the robot on the launch spot, then press Enter to run it or Space to step through it.`,
       );
     }
     await this._write("Q");
   }
 
-  // ---------------------------------------------------------------- test runs
+  // ---------------------------------------------------------------- the debugger
 
-  async run(kind = this.state.lastKind) {
+  // The debug program on the hub does one command at a time and never holds the code
+  // (see programs.js), so everything here is about which line to send next.
+  //
+  // this._dbg, while state.debug is set:
+  //   until      "end" | "step": run on to a breakpoint or the end, or pause after one line
+  //   speed      "run" | "jog": the speeds the hub has now (code lines and arrow keys differ)
+  //   gears      { C, D }: the gears the code has put on so far
+  //   stmt       the line that is moving
+  //   lineWaiting  the line goes out as soon as the speed change before it has landed
+  //   err        what the hub said went wrong with this line
+  //   jogging    null, or the arrow-key moves being written into the code at this pause:
+  //              { at, base, breaks, gears } = the code as it was when they started
+
+  // Run: from the top if no code is loaded on the hub, else on from the pause, to the
+  // next breakpoint or the end.
+  go(kind) {
+    return this._runCode("end", kind);
+  }
+
+  // One line, then pause. While a run is going it means "pause after this line".
+  step(kind) {
+    return this._runCode("step", kind);
+  }
+
+  async _runCode(until, kind) {
     if (!this._connected()) {
       this._say(null, "Connect to the hub first.");
       return false;
     }
     if (this._mode === "jog" && this._running) {
-      this._say(null, "Press Done first, then Run.");
+      this._say(null, "Finish this drive first (Enter), then run its code.");
       return false;
     }
+    const dbg = this.state.debug;
+    if (dbg && dbg.status === "paused") return this._resume(until);
+    if (dbg && (dbg.status === "running" || dbg.status === "starting")) {
+      this._dbg.until = until;
+      if (until === "step") this._say(null, "It will pause after this line.");
+      return true;
+    }
+    return this._debugStart(until, this._kind(kind)); // nothing loaded, or it finished: from the top
+  }
+
+  async _debugStart(until, kind) {
     const index = this.state.selected;
     const attempt = this._attempts[index];
     if (!attempt) {
-      this._say(null, "Drive an attempt first, then run it.");
-      return false;
-    }
-    if (kind === "arc" && !this.config.arcs) {
-      this._say(null, "Arcs are off: turn them on in the setup for arc code.");
+      this._say(null, "Drive an attempt first, then run its code.");
       return false;
     }
     const lines = this.codeFor(index, kind, INTERNAL_NAMES);
     if (!lines.some(isCode)) {
-      this._say(null, `Attempt ${attempt.letter} has no ${kind} code to run.`);
+      this._say(null, `Attempt ${attempt.letter} has no code to run.`);
       return false;
     }
+    for (let i = 0; i < lines.length; i++) {
+      const parsed = parseLine(lines[i], INTERNAL_NAMES);
+      if (!parsed.ok) {
+        this._say(null, `Line ${i + 1} needs fixing before this can run: ${parsed.error}`);
+        return false;
+      }
+    }
     this.state.lastKind = kind;
-    const ok = await this._start(runProgram(this.config, lines), "run", () => {
+    if (this.state.debug) this._dbgEnding = "quiet"; // the old run ending isn't news
+    const ok = await this._start(debugProgram(this.config), "debug", () => {
       this._runIndex = index;
-      this.state.run = { kind, line: null, count: attempt.runs[kind] + 1 };
-      return `Sending attempt ${attempt.letter} ${kind} code...`;
+      this.state.debug = { index, kind, status: "starting", cursor: 0, current: null, jogged: 0 };
+      this._dbg = { until, speed: "run", gears: { C: null, D: null }, stmt: null, lineWaiting: false, err: null, jogging: null, count: attempt.runs[kind] + 1 };
+      this._jog = { d: 0, busy: null, sent: null, queue: [], noMotor: false };
+      const jog = this.state.jog;
+      jog.moves = [];
+      jog.pose = [0, 0, 0];
+      jog.trail = [[0, 0]];
+      this._syncJog();
+      return `Sending attempt ${attempt.letter}'s code... then hands off until the light is green.`;
     });
     if (ok) {
       attempt.runs[kind] += 1;
       this._saveAttempts();
     } else {
-      this.state.run = null;
+      this.state.debug = null;
+      this._dbg = null;
     }
     this._changed();
     return ok;
+  }
+
+  // The green light is on and the hub listens.
+  _debugReady() {
+    if (this.state.debug) this._debugNext(this._dbg.until === "step");
+  }
+
+  // Send the next line, or pause, or finish. skipBreak = this line was asked for (a Step,
+  // or Run from the line it is paused at), so it runs even with a breakpoint on it.
+  _debugNext(skipBreak) {
+    const dbg = this.state.debug;
+    const lines = this.codeFor(dbg.index, dbg.kind, INTERNAL_NAMES);
+    while (dbg.cursor < lines.length && !isCode(lines[dbg.cursor])) dbg.cursor += 1; // notes don't run
+    if (dbg.cursor >= lines.length) return this._finished(lines.length);
+    if (!skipBreak && (this._dbg.until === "step" || this.breaks(dbg.kind).includes(dbg.cursor))) return this._pause();
+    const parsed = parseLine(lines[dbg.cursor], INTERNAL_NAMES);
+    if (!parsed.ok) return this._pause(`Line ${dbg.cursor + 1} needs fixing: ${parsed.error}`);
+    dbg.status = "running";
+    dbg.current = dbg.cursor;
+    dbg.jogged = 0;
+    this.state.phase = "driving";
+    this._dbg.stmt = parsed.stmt;
+    this._say("DRIVING", `Attempt ${this._runLetter()}, run ${this._dbg.count}: line ${dbg.cursor + 1} of ${lines.length}.`);
+    if (this._dbg.speed !== "run") {
+      // The arrow keys drove at jog speed: back to test-run speed first.
+      this._dbg.speed = "run";
+      this._dbg.lineWaiting = true;
+      this._send(["S", RUN_SPEED.mm, RUN_SPEED.deg]);
+    } else {
+      this._sendLine();
+    }
+  }
+
+  _sendLine() {
+    this._dbg.lineWaiting = false;
+    this._send(wireCommand(this._dbg.stmt), "L");
+  }
+
+  // An attachment for gears the code put on: the saved one with those gears, if any.
+  _attachment(gears) {
+    if (!gears) return null;
+    const saved = (this.config.savedAttachments || []).find((a) => sameList(a.gears, gears));
+    return { name: saved ? saved.name : "gears", gears: clone(gears) };
+  }
+
+  // The hub finished the line it was sent.
+  _lineDone(noMotor) {
+    const dbg = this.state.debug;
+    if (!dbg || !this._dbg) return;
+    const stmt = this._dbg.stmt;
+    const number = dbg.cursor + 1;
+    if (stmt && stmt.op === "gears") this._dbg.gears = { C: this._attachment(stmt.right), D: this._attachment(stmt.left) };
+    dbg.current = null;
+    const err = this._dbg.err;
+    this._dbg.err = null;
+    // A line that failed stays the next line, so fixing it and pressing Enter tries it again.
+    if (!err && !(noMotor && stmt && stmt.op === "motor")) dbg.cursor += 1;
+    if (err) {
+      const old = stmt && stmt.op === "turn" && stmt.absolute && /keyword|argument|absolute/i.test(err);
+      return this._pause(
+        old
+          ? `Line ${number} didn't run: this hub's Pybricks is too old for turn(..., absolute=True). Update it to 4.0 or newer at code.pybricks.com.`
+          : `The hub couldn't do line ${number}: ${err}. Change the line or delete it, then press Enter to carry on.`,
+      );
+    }
+    if (noMotor && stmt && stmt.op === "motor") {
+      return this._pause(`Line ${number} turned nothing: there's no motor plugged into the ${SIDE[stmt.port]} attachment port. Plug it in, or delete the line, then press Enter.`);
+    }
+    this._debugNext(false);
+  }
+
+  _pause(message) {
+    const dbg = this.state.debug;
+    dbg.status = "paused";
+    dbg.current = null;
+    dbg.jogged = 0;
+    this._dbg.jogging = null;
+    this.state.jog.moves = [];
+    this.state.phase = "paused";
+    this._say(
+      "PAUSED",
+      message || `Paused before line ${dbg.cursor + 1}. The arrow keys nudge the robot and write it into the code. Enter runs on, Space does one line.`,
+    );
+    this._jogSpeed();
+  }
+
+  // Past the last line. The program stays on the hub, so the arrow keys can add more
+  // moves to the end; the wheels are let go so the robot can be picked up.
+  _finished(length) {
+    const dbg = this.state.debug;
+    dbg.status = "finished";
+    dbg.current = null;
+    dbg.cursor = length;
+    dbg.jogged = 0;
+    this._dbg.jogging = null;
+    this.state.jog.moves = [];
+    this.state.phase = "paused";
+    this._say(
+      "DONE",
+      `Attempt ${this._runLetter()} run ${this._dbg.count} done. The arrow keys add more moves at the end. To run it again, put the robot on the launch spot and press Enter.`,
+    );
+    this._send(["X"]);
+    this._jogSpeed();
+  }
+
+  // Run or Step from a pause.
+  async _resume(until) {
+    await this._whenIdle(5000); // let the last arrow-key move land first, so it's in the code
+    const dbg = this.state.debug;
+    if (!dbg || dbg.status !== "paused" || this._mode !== "debug") return false;
+    this._settleJogged();
+    this._dbg.until = until;
+    this._debugNext(true);
+    return true;
+  }
+
+  // The arrow keys at a pause: from here on, what they drive is written into the code
+  // at the cursor. The robot is where the code so far put it, facing where the gyro says.
+  _startJogging(withSpeed = true) {
+    const dbg = this.state.debug;
+    if (!this._dbg.jogging) {
+      const lines = this._ownLines(dbg.kind);
+      const ends = simulate(lines.slice(0, dbg.cursor), INTERNAL_NAMES).lineEnds;
+      const end = ends.length ? ends[ends.length - 1] : [0, 0, 0];
+      const jog = this.state.jog;
+      jog.moves = [];
+      jog.pose = [end[0], end[1], jog.pose[2]];
+      jog.trail = [[end[0], end[1]]];
+      this._dbg.jogging = { at: dbg.cursor, base: lines.slice(), breaks: this.breaks(dbg.kind), gears: clone(this._dbg.gears) };
+    }
+    if (withSpeed) this._jogSpeed();
+  }
+
+  // The arrow keys drive at jog speed. It is set as soon as a run pauses, so the
+  // first press isn't kept waiting behind it.
+  _jogSpeed() {
+    if (this._dbg.speed === "jog") return;
+    this._dbg.speed = "jog";
+    this._send(["S", JOG_SPEED.mm, JOG_SPEED.deg]);
+  }
+
+  // Write the arrow-key moves made at this pause into the code, at the cursor, as
+  // step code. A first line that is the same kind of move as the line before it adds
+  // onto that line: straight(200) and two 10 mm presses make straight(220).
+  _writeJogged() {
+    const dbg = this.state.debug;
+    const jogging = this._dbg && this._dbg.jogging;
+    if (!dbg || !jogging) return;
+    const attempt = this._attempts[dbg.index];
+    const head = jogging.base.slice(0, jogging.at);
+    const tail = jogging.base.slice(jogging.at);
+    const added = stepsCode(this.state.jog.moves, INTERNAL_NAMES, jogging.gears);
+    let breaks = jogging.breaks.filter((b) => b < jogging.at);
+    let changed = 0;
+    if (head.length && added.length) {
+      const merged = mergeLines(head[head.length - 1], added[0]);
+      if (merged !== undefined) {
+        added.shift();
+        if (merged === "") {
+          head.pop(); // it drove that line back again: the line is gone
+          breaks = breaks.filter((b) => b !== head.length);
+        } else {
+          head[head.length - 1] = merged;
+          changed = 1;
+        }
+      }
+    }
+    const lines = [...head, ...added, ...tail];
+    const cursor = lines.length - tail.length;
+    attempt.code[dbg.kind] = lines;
+    this._setBreaks(dbg.kind, [...breaks, ...jogging.breaks.filter((b) => b >= jogging.at).map((b) => b + cursor - jogging.at)]);
+    dbg.cursor = cursor;
+    dbg.jogged = added.length + changed;
+    this._codeChanged();
+  }
+
+  // The moves jogged in at this pause are plain code from now on (u can't reach them).
+  _settleJogged() {
+    if (this._mode !== "debug" || !this._dbg) return;
+    this._dbg.jogging = null;
+    this.state.jog.moves = [];
+    if (this.state.debug) this.state.debug.jogged = 0;
+  }
+
+  // End the debug program. why = "restart" (Back to start) or "quiet" (something else
+  // is taking over and will say so).
+  _quitDebug(why) {
+    if (!this.state.debug) return;
+    if (this._connected() && (this._hub.running || this._running) && this._mode === "debug") {
+      this._dbgEnding = why;
+      this._hub.stop().catch((e) => this._hubFailed(e));
+      return;
+    }
+    this.state.debug = null;
+    this._dbg = null;
+    if (this._mode === "debug") this._mode = "idle";
+    if (this._connected()) this.state.phase = "ready";
+    if (why === "restart") this._say("READY", "Back at the start. Put the robot on the launch spot, then press Enter to run or Space to step.");
+    this._changed();
+  }
+
+  // Back to the start: the program on the hub ends (the wheels go loose, so the robot
+  // is easy to carry back), and the next Run or Step begins at the top.
+  async restart() {
+    if (!this.state.debug) {
+      this._say(null, "Already at the start: Enter runs the code, Space does one line.");
+      return;
+    }
+    this._quitDebug("restart");
   }
 
   async stop() {

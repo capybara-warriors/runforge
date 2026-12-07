@@ -1,92 +1,40 @@
-// The controls beside the map: the keys switch (drive / motor), the step size, the
-// on-screen D-pad, the action buttons and, in motor mode, the two attachment motors with
-// their gears. Every button says its key, so the keyboard is learnt by looking.
+// The driving strip under the map: the step size (the one control kids really use, so it
+// stays big enough to read), the drive keys / motor keys switch and, in motor keys, the
+// two attachment motors with their gears. Driving itself is the keyboard; one quiet line
+// of key hints says which keys work right now.
 
 import { MOTOR_STEPS, STEPS } from "../core/session.js";
 import { openDialog } from "./dialogs.js";
 import { h, icon, setText, show } from "./dom.js";
 
-const DIRS = [
-  ["forward", "up", "Forward", "↑"],
-  ["left", "turnLeft", "Turn left", "←"],
-  ["right", "turnRight", "Turn right", "→"],
-  ["back", "down", "Back", "↓"],
-];
-const MOTOR_DIRS = { forward: ["up", "Arm up", "↑"], back: ["down", "Arm down", "↓"], left: ["left", "Pick the left motor", "←"], right: ["right", "Pick the right motor", "→"] };
-
-const REPEAT_DELAY = 380; // ms before a held button starts repeating
-const REPEAT_EVERY = 160;
-
 export class Controls {
-  constructor(root, actions) {
+  constructor(root, hintsRoot, actions) {
     this.root = root;
+    this.hints = hintsRoot;
     this.actions = actions;
     this._build();
   }
 
-  _btn(cls, action, iconName, label, key, onclick, extra = {}) {
-    return h(
-      "button",
-      { type: "button", class: `btn ${cls}`, "data-action": action, "aria-keyshortcuts": extra.aria || undefined, title: key ? `${label} (${key})` : label, onclick, ...extra.attrs },
-      iconName && icon(iconName),
-      h("span", { class: "btn-label" }, label),
-      key && h("kbd", {}, key),
-    );
-  }
-
   _build() {
     const a = this.actions;
-    // Drive keys / motor keys
     this.keysSwitch = h(
       "div",
       { class: "segmented keys-switch", role: "group", "aria-label": "What the arrows do" },
-      h("button", { type: "button", class: "seg", "data-keys": "drive", onclick: () => a.setKeys("drive") }, icon("robot", 20), "Drive keys"),
-      h("button", { type: "button", class: "seg motor", "data-keys": "motor", onclick: () => a.setKeys("motor") }, icon("motor", 20), "Motor keys", h("kbd", {}, "m")),
+      h("button", { type: "button", class: "seg", "data-keys": "drive", title: "The arrows drive the robot (m)", onclick: () => a.setKeys("drive") }, icon("robot", 18), "Drive"),
+      h("button", { type: "button", class: "seg motor", "data-keys": "motor", title: "The arrows move an attachment motor (m)", onclick: () => a.setKeys("motor") }, icon("motor", 18), "Motor", h("kbd", {}, "m")),
     );
 
-    // Step size
-    this.stepLabel = h("span", { class: "section-label" }, "Step size");
+    this.stepLabel = h("span", { class: "section-label" }, "Step");
     this.steps = h("div", { class: "segmented steps", role: "group", "aria-label": "Step size" });
     this.stepButtons = [0, 1, 2, 3, 4].map((i) =>
-      h("button", { type: "button", class: "seg step", "data-step": i, "data-level": i, onclick: () => a.setStep(i), title: `Step ${i + 1} (key ${i + 1})` }, h("span", { class: "step-text" }), h("span", { class: "step-sub" })),
+      h("button", { type: "button", class: "seg step", "data-step": i, "data-level": i, onclick: () => a.setStep(i), title: `Step ${i + 1} (key ${i + 1}, or [ ])` }, h("span", { class: "step-text" }), h("span", { class: "step-sub" })),
     );
     this.steps.append(...this.stepButtons);
-    const stepRow = h("div", { class: "step-row" }, h("div", { class: "row-head" }, this.stepLabel, h("span", { class: "keys-hint" }, h("kbd", {}, "["), h("kbd", {}, "]"), " or ", h("kbd", {}, "1"), "–", h("kbd", {}, "5"))), this.steps);
 
-    // Motors (motor keys only)
     this.motorCards = { D: this._motorCard("D", "Left arm"), C: this._motorCard("C", "Right arm") };
     this.motors = h("div", { class: "motors" }, this.motorCards.D.root, this.motorCards.C.root);
 
-    // D-pad
-    this.pad = {};
-    const cells = DIRS.map(([dir, iconName, label, key]) => {
-      const b = h("button", { type: "button", class: `pad-btn pad-${dir}`, "data-dir": dir, "aria-label": label, title: `${label} (${key})` }, h("span", { class: "pad-icon" }, icon(iconName, 34)));
-      this._holdable(b, dir);
-      this.pad[dir] = b;
-      return b;
-    });
-    // The middle of the D-pad marks a must-hit spot where the robot is (arcs on only).
-    this.markBtn = h("button", { type: "button", class: "pad-mark", "data-action": "mark", "aria-label": "Mark a must-hit spot here", title: "Mark a must-hit spot here (p)", onclick: () => a.mark() }, icon("pin", 26), h("kbd", {}, "p"));
-    this.padDot = h("div", { class: "pad-center", "aria-hidden": "true" });
-    this.dpad = h("div", { class: "dpad", role: "group", "aria-label": "Arrows" }, ...cells, this.padDot, this.markBtn);
-
-    // Actions
-    this.undoBtn = this._btn("small", "undo", "undo", "Undo", "u", () => a.undo());
-    this.noteBtn = this._btn("small", "note", "note", "Note", "#", () => a.note());
-    this.stopBtn = this._btn("small stop", "stop", "stop", "Stop", "x", () => a.stop());
-    this.newBtn = this._btn("small", "new", "plus", "New attempt", "n", () => a.newAttempt());
-    this.copyBtn = this._btn("small", "copy", "copy", "Copy", "c", () => a.copy());
-    this.grid = h("div", { class: "action-grid" }, this.undoBtn, this.noteBtn, this.copyBtn, this.stopBtn, this.newBtn);
-    this.newBtn.classList.add("wide");
-
-    this.mainBtn = h("button", { type: "button", class: "btn primary main-action", "data-action": "main", onclick: () => a.main() }, h("span", { class: "main-icon" }), h("span", { class: "btn-label" }), h("kbd", {}, "Enter"));
-
-    this.root.append(
-      this.keysSwitch,
-      stepRow,
-      this.motors,
-      h("div", { class: "pad-row" }, this.dpad, h("div", { class: "pad-side" }, this.grid, this.mainBtn)),
-    );
+    this.root.append(h("div", { class: "strip-row" }, h("div", { class: "strip-label" }, this.stepLabel, h("span", { class: "keys-hint" }, h("kbd", {}, "["), h("kbd", {}, "]"))), this.steps, this.keysSwitch), this.motors);
   }
 
   _motorCard(port, label) {
@@ -101,8 +49,8 @@ export class Controls {
         this.actions.putOn(port, value || null);
       }
     });
-    const pick = h("button", { type: "button", class: "motor-pick", "data-motor": port, onclick: () => this.actions.pickMotor(port) }, h("span", { class: "motor-name" }, label), " ", h("span", { class: "motor-port" }));
-    const root = h("div", { class: "motor-card", "data-motor": port }, pick, h("label", { class: "gears" }, select));
+    const pick = h("button", { type: "button", class: "motor-pick", "data-motor": port, title: `Pick the ${label.toLowerCase()} (${port === "D" ? "←" : "→"})`, onclick: () => this.actions.pickMotor(port) }, h("span", { class: "motor-name" }, label), " ", h("span", { class: "motor-port" }));
+    const root = h("div", { class: "motor-card", "data-motor": port }, pick, select);
     return { root, pick, select };
   }
 
@@ -131,41 +79,7 @@ export class Controls {
     name.focus();
   }
 
-  _holdable(button, dir) {
-    let timer = null;
-    const stopRepeat = () => {
-      clearTimeout(timer);
-      timer = null;
-      button.classList.remove("pressed");
-    };
-    button.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault(); // keep the focus where it was, so the keys keep working
-      button.classList.add("pressed");
-      this.actions.move(dir);
-      const again = () => {
-        this.actions.move(dir);
-        timer = setTimeout(again, REPEAT_EVERY);
-      };
-      timer = setTimeout(again, REPEAT_DELAY);
-      try {
-        button.setPointerCapture(e.pointerId);
-      } catch {
-        // fine without
-      }
-    });
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(type, stopRepeat);
-    // Keyboard on a focused D-pad button (Enter / Space): one move per press.
-    button.addEventListener("click", (e) => {
-      if (e.detail === 0) this.actions.move(dir);
-    });
-  }
-
-  // An arrow key is down / up: light the matching D-pad button.
-  light(dir, on) {
-    this.pad[dir]?.classList.toggle("pressed", on);
-  }
-
+  // view: { hints: [[keys, words], ...] }
   render(state, config, view) {
     this._state = state;
     const hasArms = Boolean(config.attachments?.left || config.attachments?.right);
@@ -174,9 +88,9 @@ export class Controls {
     show(this.keysSwitch, hasArms);
     for (const b of this.keysSwitch.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.keys === (motor ? "motor" : "drive")));
 
-    // Steps: the same five buttons show mm · degrees, or motor degrees.
+    // The same five buttons show mm · degrees, or motor degrees.
     const stepIndex = motor ? state.motorStepIndex : state.stepIndex;
-    setText(this.stepLabel, motor ? "Motor step" : "Step size");
+    setText(this.stepLabel, motor ? "Motor step" : "Step");
     this.stepButtons.forEach((b, i) => {
       setText(b.firstChild, motor ? `${MOTOR_STEPS[i]}°` : `${STEPS[i][0]} mm`);
       setText(b.lastChild, motor ? "" : `${STEPS[i][1]}°`);
@@ -184,7 +98,6 @@ export class Controls {
       b.setAttribute("aria-pressed", String(i === stepIndex));
     });
 
-    // Motors
     show(this.motors, motor);
     if (motor) {
       for (const port of ["D", "C"]) {
@@ -208,39 +121,13 @@ export class Controls {
       }
     }
 
-    // D-pad labels follow the mode.
-    for (const [dir, iconName, label] of DIRS) {
-      const [mi, ml, mk] = MOTOR_DIRS[dir];
-      const b = this.pad[dir];
-      const want = motor ? mi : iconName;
-      if (b.dataset.icon !== want) {
-        b.dataset.icon = want;
-        b.firstChild.replaceChildren(icon(want, 34));
-      }
-      b.setAttribute("aria-label", motor ? ml : label);
-      b.title = motor ? `${ml} (${mk})` : `${label} (${DIRS.find((d) => d[0] === dir)[3]})`;
-    }
-
-    const jogging = state.phase === "jog";
-    this.dpad.classList.toggle("live", jogging);
-    show(this.markBtn, Boolean(config.arcs));
-    show(this.padDot, !config.arcs);
-    this.undoBtn.disabled = !jogging;
-    this.noteBtn.disabled = !jogging;
-    this.markBtn.disabled = !jogging;
-    this.stopBtn.disabled = !view.hubRunning;
-    this.newBtn.disabled = !view.connected;
-    this.copyBtn.disabled = state.selected === null;
-
-    // The big button: Done while driving, Run it otherwise.
-    const main = view.mainAction;
-    this.mainBtn.dataset.mode = main.mode;
-    this.mainBtn.disabled = !main.enabled;
-    setText(this.mainBtn.querySelector(".btn-label"), main.label);
-    const mi = this.mainBtn.querySelector(".main-icon");
-    if (mi.dataset.icon !== main.icon) {
-      mi.dataset.icon = main.icon;
-      mi.replaceChildren(icon(main.icon, 28));
+    // One quiet line: the keys that work right now.
+    const key = JSON.stringify(view.hints);
+    if (this.hints.dataset.key !== key) {
+      this.hints.dataset.key = key;
+      this.hints.replaceChildren(
+        ...view.hints.map(([keys, words]) => h("span", { class: "hint-item" }, ...[].concat(keys).map((k) => h("kbd", {}, k)), " ", words)),
+      );
     }
   }
 }
