@@ -61,7 +61,7 @@ export function openSettings(app, { errors = [] } = {}) {
   const arcSection = h(
     "section",
     { class: "settings-section" },
-    h("label", { class: "switch-row" }, arcs, h("span", {}, h("strong", {}, "Smooth arcs"), h("small", {}, "Mark must-hit spots with p, and get a second version of the code that swoops through them with arc()."))),
+    h("label", { class: "switch-row" }, arcs, h("span", {}, h("strong", {}, "Smooth arcs"), h("small", {}, "A second way to run the same path: one flowing drive with arc(), through the spots you mark with p. Worth it for a long path with gentle bends, where stopping to turn wastes time."))),
   );
 
   // ---- dark or light (this browser only: not part of the setup file)

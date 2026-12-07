@@ -1,11 +1,18 @@
 // The Copy dialog: three ways to take the code away, each with a preview of exactly what
-// will be copied.
+// will be copied, highlighted like the code panel. What is copied or downloaded is the
+// plain text (the preview's text is exactly that text).
 
 import { INTERNAL_NAMES } from "../core/codegen.js";
 import { STARTER_NAMES, completeProgram, movesText, starterKit } from "../core/programs.js";
 import { seconds } from "../core/songs.js";
 import { openDialog } from "./dialogs.js";
 import { download, h, icon } from "./dom.js";
+import { highlight } from "./syntax.js";
+
+// The text as highlighted lines (the same blues and whites as the code panel).
+function highlighted(text) {
+  return text.split("\n").flatMap((line, i) => (i ? ["\n", ...highlight(line)] : highlight(line)));
+}
 
 // Put text on the clipboard. The clipboard API only exists on secure origins (https,
 // localhost); elsewhere fall back to the old execCommand("copy") on a hidden textarea.
@@ -81,7 +88,7 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
     );
     if (kindBar) {
       kindBar.replaceChildren(
-        ...[["steps", "Step code"], ["arc", "Smooth arcs"]].map(([k, label]) =>
+        ...[["steps", "Steps"], ["arc", "Smooth arcs"]].map(([k, label]) =>
           h("button", { type: "button", role: "tab", class: "seg", "aria-selected": String(k === currentKind), "data-kind": k, onclick: () => ((currentKind = k), render()) }, label),
         ),
       );
@@ -104,7 +111,8 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
       copyBtn.lastChild.textContent = current === "moves" ? "Copy the moves" : "Copy the program";
     }
     const t = text();
-    preview.textContent = t || "(no moves yet)";
+    if (t) preview.replaceChildren(...highlighted(t));
+    else preview.textContent = "(no moves yet)";
     copyBtn.disabled = !t;
     status.textContent = "";
     status.className = "copy-status";

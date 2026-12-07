@@ -367,3 +367,69 @@ export function movesFromLines(lines) {
   });
   return { moves, end: before };
 }
+
+// ---------------------------------------------------------------- a line in motion
+
+// About how long the hub takes over a line, in ms, at the speeds given ({ mm, deg }:
+// mm/s and deg/s, with the acceleration programs.js sets: twice the speed, a second).
+// It speeds up, cruises and slows down, so a short move never reaches full speed. The
+// map uses it to drive the robot along the line while the hub is doing it, and the
+// pretend hub to take as long as a real one would.
+export function moveTime(stmt, speed) {
+  const ramp = (amount, top) => {
+    const d = Math.abs(amount);
+    const a = 2 * top;
+    return 1000 * (d < (top * top) / a ? 2 * Math.sqrt(d / a) : d / top + top / a);
+  };
+  switch (stmt.op) {
+    case "straight":
+      return ramp(stmt.mm, speed.mm);
+    case "turn":
+      return ramp(stmt.absolute ? stmt.swing ?? stmt.deg : stmt.deg, speed.deg);
+    case "arc":
+      return ramp((stmt.radius * stmt.angle * Math.PI) / 180, speed.mm);
+    case "motor":
+      return (Math.abs(stmt.deg) / stmt.speed) * 1000;
+    case "wait":
+      return stmt.ms;
+    default:
+      return 0;
+  }
+}
+
+// The heading equal to target (give or take whole turns) nearest to current: an
+// absolute turn goes the short way round.
+export function nearestHeading(target, current) {
+  let angle = target;
+  while (angle - current > 180) angle -= 360;
+  while (angle - current < -180) angle += 360;
+  return angle;
+}
+
+// Line i of the code as it is being driven: { from, to, ms, at(fraction) }, where
+// at(0..1) is the pose [x, y, heading] that far along the line's own shape (a straight,
+// a turn on the spot, an arc) and ms is about how long the hub takes over it. Lines are
+// in RunForge's own names. null for a line that isn't there.
+export function lineMotion(lines, i, speed) {
+  if (!(i >= 0 && i < lines.length)) return null;
+  const ends = simulate(lines.slice(0, i + 1)).lineEnds;
+  const from = i ? ends[i - 1] : [0, 0, 0];
+  const to = ends[i];
+  const parsed = parseLine(lines[i]);
+  const stmt = parsed.ok ? parsed.stmt : { op: "blank" };
+  const head = lines.slice(0, i);
+  // The pose after the lines before it and this much of the line, by replaying it.
+  const part = (line) => simulate([...head, line]).lineEnds[i];
+  let at = () => to.slice();
+  let swing = 0;
+  if (stmt.op === "straight") {
+    at = (f) => part(renderLine({ ...stmt, comment: "", mm: stmt.mm * f }));
+  } else if (stmt.op === "arc") {
+    at = (f) => part(renderLine({ ...stmt, comment: "", angle: stmt.angle * f }));
+  } else if (stmt.op === "turn") {
+    swing = stmt.absolute ? nearestHeading(stmt.deg, from[2]) - from[2] : stmt.deg;
+    at = (f) => [from[0], from[1], from[2] + swing * f];
+  }
+  const clamp = (f) => Math.max(0, Math.min(1, f));
+  return { from, to, ms: moveTime({ ...stmt, swing }, speed), at: (f) => at(clamp(f)) };
+}

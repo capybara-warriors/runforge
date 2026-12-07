@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { moveTime } from "../../web/js/core/lines.js";
 import { FakeHub, pyRound2 } from "../../web/js/hub/fake.js";
 import { HubError } from "../../web/js/hub/errors.js";
 
@@ -206,15 +207,18 @@ test("debug: a move's time depends on the speed last set (delayScale 1)", async 
     while (lines.length < before + 2) await tick(2);
     return Date.now() - started;
   };
-  // run speed (350 mm/s) to start with: 175 mm is half a second
+  // It speeds up, cruises and slows down like a robot: 175 mm at 350 mm/s (and 700
+  // mm/s/s) is 1 s, at half the speed 1.5 s. The same sum the map uses (moveTime).
+  assert.equal(Math.round(moveTime({ op: "straight", mm: 175 }, { mm: 350, deg: 350 })), 1000);
+  assert.equal(Math.round(moveTime({ op: "straight", mm: 175 }, { mm: 175, deg: 90 })), 1500);
   const fast = await timed("F 175");
   await timed("S 175 90"); // half the speed
   const slow = await timed("F 175");
-  assert.ok(fast >= 400 && fast < 800, `175 mm at 350 mm/s took ${fast}`);
-  assert.ok(slow >= 900 && slow < 1400, `175 mm at 175 mm/s took ${slow}`);
-  // a big move is capped, a small one takes a moment
-  const big = await timed("F 3500");
-  assert.ok(big >= 1400 && big < 1800, `big move took ${big}`);
+  assert.ok(fast >= 950 && fast < 1350, `175 mm at 350 mm/s took ${fast}`);
+  assert.ok(slow >= 1450 && slow < 1900, `175 mm at 175 mm/s took ${slow}`);
+  // a small move still takes a moment
+  const small = await timed("T 1");
+  assert.ok(small >= 55 && small < 400, `a 1 degree turn took ${small}`);
   hub.stop();
   await new Promise((r) => (hub.running ? hub.on("running", (x) => x || r()) : r()));
 });

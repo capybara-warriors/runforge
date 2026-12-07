@@ -17,7 +17,7 @@ import { pyRound } from "./path_math.js";
 import { JOG_SPEED, RUN_SPEED, debugProgram } from "./programs.js";
 import { loadSong, pickSong, saveSong } from "./songs.js";
 
-export { JOG_SPEED };
+export { JOG_SPEED, RUN_SPEED };
 
 // Arrow-key step sizes: (mm, degrees) for one press.
 export const STEPS = Object.freeze([[5, 1], [10, 5], [25, 5], [50, 15], [100, 30]].map((s) => Object.freeze(s)));
@@ -95,7 +95,7 @@ export class Session {
       motor: "C",
       attach: NO_GEARS(), // the gears on the attachment motors right now
       jog: { moves: [], pose: [0, 0, 0], trail: [[0, 0]], busy: false, waiting: 0 },
-      kind: "steps",
+      kind: this._program.kind === "arc" ? "arc" : "steps", // (arcs off in the setup = steps, whatever this says)
       // The song a run starts with: choice = "random" | "off" | a name, inCode = put it
       // in the copied code, name = the one built into the hub program right now.
       song: { ...loadSong(storage), name: null },
@@ -164,6 +164,12 @@ export class Session {
     }
   }
 
+  // Which way to run is kept with the program, so a reload comes back to the same view.
+  _saveKind() {
+    this._program.kind = this.state.kind;
+    this._save();
+  }
+
   // The kind of code on screen: the one that runs.
   _kind() {
     return this.state.kind === "arc" && this.config.arcs ? "arc" : "steps";
@@ -190,6 +196,7 @@ export class Session {
     }
     this._settleJogged();
     this.state.kind = k;
+    this._saveKind();
     if (dbg) dbg.kind = k;
     this._sayWhere();
     this._changed();
@@ -301,7 +308,7 @@ export class Session {
 
   // Empty the program and go back to the start.
   startOver() {
-    this._program = { lines: [], breaks: { steps: [], arc: [] } };
+    this._program = { lines: [], breaks: { steps: [], arc: [] }, kind: this.state.kind };
     this._save();
     if (!this._end("startover") && this._connected()) this._say("READY", this._startMessage("startover"));
     this._changed();
@@ -540,7 +547,7 @@ export class Session {
   }
 
   _startMessage(why) {
-    if (why === "startover") return "Started over: the code is empty. Put the robot on the launch spot, then drive with the arrow keys.";
+    if (why === "startover") return "Cleared: the code is empty. Put the robot on the launch spot, then drive with the arrow keys.";
     if (why === "restart") return "Back at the start. Put the robot on the launch spot. Then Enter runs the code, Space does one line, and the arrow keys drive.";
     return "Stopped. Put the robot back on the launch spot, then press Enter to run the code from the top.";
   }
@@ -595,10 +602,7 @@ export class Session {
       this._say(null, "Connect to the hub first.");
       return false;
     }
-    if (this._kind() === "arc") {
-      this._say(null, "The arrow keys write step code: switch to Step code to drive.");
-      return false;
-    }
+    if (this._kind() === "arc" && !this._backToSteps()) return false;
     if (this._paused()) {
       this._startJogging();
       return true;
@@ -609,6 +613,31 @@ export class Session {
     else if (this._dbgEnding) this._say(null, "Stopping...");
     else this._say(null, "The arrow keys work when the robot has stopped: Space pauses it after this line.");
     return false;
+  }
+
+  // An arrow key while the smooth arcs are on screen. The arcs are another way to run
+  // the same path, and the path is driven in steps: at the start or the end (where both
+  // leave the robot in the same place) switch back to the steps and drive. In the
+  // middle of an arcs run the robot is somewhere the steps never go, so say what to do.
+  _backToSteps() {
+    const dbg = this.state.debug;
+    const middle = dbg && dbg.status !== "finished" && dbg.cursor > 0 && dbg.cursor < this._lines().length;
+    if (this._loading || this._dbgEnding || (dbg && (dbg.status === "starting" || dbg.status === "running"))) {
+      this._say(null, "Wait until the robot stops, then drive.");
+      return false;
+    }
+    if (middle) {
+      this._say(null, "The arrow keys change the Steps, and this is the middle of a Smooth arcs run. Press Enter to finish it, or r to go back to the start, then drive.");
+      return false;
+    }
+    const atEnd = Boolean(dbg) && dbg.cursor > 0;
+    this._settleJogged();
+    this.state.kind = "steps";
+    this._saveKind();
+    if (dbg) Object.assign(dbg, { kind: "steps", status: "paused", cursor: atEnd ? this._program.lines.length : 0 });
+    this.switchedToSteps = Date.now(); // for the screen: say so for a moment
+    this._changed();
+    return true;
   }
 
   // The hub finished a command: note where the robot is, then send the next waiting one.
@@ -1044,6 +1073,7 @@ export class Session {
 
   _sendLine() {
     this._dbg.lineWaiting = false;
+    this.movingSince = Date.now(); // when the line started moving: the map drives the robot along it
     this._send(wireCommand(this._dbg.stmt), "L");
   }
 

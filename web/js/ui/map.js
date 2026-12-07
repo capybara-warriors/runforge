@@ -5,13 +5,21 @@
 // clockwise too, so a heading is a rotation as it is.
 //
 // The map is updated in place (never rebuilt), so the robot can glide from pose to
-// pose with a CSS transition, and the view only re-zooms when something nears the edge.
+// pose with a CSS transition. While a line moves, main.js drives the robot along it with
+// placeRobot() on every animation frame (nothing else is redrawn).
+//
+// The zoom is calm on purpose: it starts well zoomed out, keeps its scale while
+// everything fits inside the middle 90% of the view, and when something gets nearer the
+// edge than that it zooms out in one bigger jump, so what's drawn fills about 60%. It
+// never zooms back in by itself, only when the view starts over (fitKey changes: the code
+// was cleared, or the run went back to the start).
 
 import { svg, h } from "./dom.js";
 
-const MIN_SPAN = 600; // never zoom in closer than this many mm across
-const MARGIN = 200; // mm of room around what's drawn
-const EDGE = 90; // refit when something comes this close to the edge
+const MIN_SPAN = 800; // never zoom in closer than this many mm across
+const KEEP = 0.9; // keep the zoom while everything is inside this middle part of the view
+const FILL = 0.6; // a new zoom makes what's drawn fill about this much of the view
+const JUMP = 1.5; // and zooms out at least this much at once
 
 const toScreen = ([x, y]) => [y, -x];
 const pointsAttr = (pts) => pts.map((p) => toScreen(p).map((n) => n.toFixed(1)).join(",")).join(" ");
@@ -22,6 +30,8 @@ export class MapView {
     this.view = null; // [minX, minY, w, h] in screen mm
     this.fitKey = null;
     this.robotKey = "";
+    this.robotPose = [0, 0, 0]; // where the robot is drawn now (the tests read it)
+    this._heading = 0; // the heading as drawn: whole turns kept, so it never spins the long way
     this.svg = svg("svg", { class: "map-svg", role: "img", "aria-label": "Map of where the robot drove", preserveAspectRatio: "xMidYMid meet" });
     this.grid = svg("g", { class: "map-grid" });
     this.launch = svg("g", { class: "map-launch" });
@@ -40,44 +50,72 @@ export class MapView {
   // What to draw:
   //   config      the setup (robot size)
   //   pose        [x, y, heading] of the robot marker (where the code has got to)
+  //   driving     a line is moving: placeRobot() puts the robot, every frame (not this)
   //   codePath    [[x, y], ...] where the code goes (solid blue)
   //   arcPath     [[x, y], ...] or null: the smooth-arc code's path
   //   pins        [{number, name, pose}] must-hit spots
   //   fitKey      a value that changes when the view should start over (the code emptied)
   //   legend      [{kind, text}] what the lines mean
-  update({ config, pose, codePath, arcPath, pins, fitKey, legend }) {
+  update({ config, pose, driving = false, codePath, arcPath, pins, fitKey, legend }) {
     this._drawRobot(config);
     this.code.setAttribute("points", pointsAttr(codePath || []));
     this.arc.setAttribute("points", pointsAttr(arcPath || []));
     this.arc.style.display = arcPath && arcPath.length > 1 ? "" : "none";
-    const [x, y, heading] = pose;
-    const [sx, sy] = toScreen([x, y]);
-    this.robot.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) rotate(${heading.toFixed(1)}deg)`;
+    if (!driving) this.placeRobot(pose);
+    const [x, y] = pose;
 
     // Everything that should be in view.
     const pts = [[0, 0], [x, y], ...(codePath || []), ...(arcPath || []), ...(pins || []).map((p) => p.pose)];
     const reach = this.robotReach;
     const box = bounds(pts.map(toScreen), reach);
-    if (fitKey !== this.fitKey || !this.view || !inside(box, this.view, EDGE)) {
+    const fresh = fitKey !== this.fitKey || !this.view;
+    if (fresh || !inside(box, this.view, KEEP)) {
       this.fitKey = fitKey;
-      this._fit(box);
+      this._fit(box, fresh);
     }
     this._drawPins(pins || []);
     this._drawLegend(legend || []);
   }
 
-  _fit(box) {
-    let [minX, minY, maxX, maxY] = box;
-    minX -= MARGIN; minY -= MARGIN; maxX += MARGIN; maxY += MARGIN;
-    const grow = (lo, hi) => {
-      const span = hi - lo;
-      if (span >= MIN_SPAN) return [lo, hi];
-      const mid = (lo + hi) / 2;
-      return [mid - MIN_SPAN / 2, mid + MIN_SPAN / 2];
-    };
-    [minX, maxX] = grow(minX, maxX);
-    [minY, maxY] = grow(minY, maxY);
-    this.view = [minX, minY, maxX - minX, maxY - minY];
+  // Draw the robot at a pose. driving = it is part-way along a line: no glide, every
+  // animation frame puts it where it is.
+  placeRobot(pose, driving = false) {
+    if (driving !== this.driving) {
+      this.driving = driving;
+      this.robot.classList.toggle("driving", driving);
+    }
+    const [x, y, heading] = pose;
+    let turn = heading;
+    while (turn - this._heading > 180) turn -= 360;
+    while (turn - this._heading < -180) turn += 360;
+    this._heading = turn;
+    this.robotPose = [x, y, heading];
+    const [sx, sy] = toScreen([x, y]);
+    this.robot.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px) rotate(${turn.toFixed(1)}deg)`;
+  }
+
+  // px per mm on screen right now (the scale bar and the tests use it).
+  scale() {
+    const rect = this.svg.getBoundingClientRect();
+    if (!this.view || !rect.width || !rect.height) return 0;
+    return Math.min(rect.width / this.view[2], rect.height / this.view[3]);
+  }
+
+  // fresh = start over: fit what's drawn. Otherwise only ever zoom out, in one jump.
+  _fit(box, fresh) {
+    const [minX, minY, maxX, maxY] = box;
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+    let w = Math.max(MIN_SPAN, (maxX - minX) / FILL);
+    let h = Math.max(MIN_SPAN, (maxY - minY) / FILL);
+    if (!fresh && this.view) {
+      // never in, and when out then by a good step, so the next zoom is a long way off
+      w = Math.max(w, this.view[2] * JUMP);
+      h = Math.max(h, this.view[3] * JUMP);
+    }
+    // one zoom for both directions: the larger span decides
+    const span = Math.max(w, h);
+    this.view = [midX - span / 2, midY - span / 2, span, span];
     this.svg.setAttribute("viewBox", this.view.map((n) => n.toFixed(1)).join(" "));
     // Labels and pins keep about the same size on screen however far the map zooms out.
     this.unit = Math.max(1, Math.max(this.view[2], this.view[3]) / 800);
@@ -106,7 +144,7 @@ export class MapView {
     if (!this.view) return;
     const rect = this.svg.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const scale = Math.min(rect.width / this.view[2], rect.height / this.view[3]); // px per mm
+    const scale = this.scale(); // px per mm
     this.scaleBar.firstChild.style.width = `${Math.round(scale * 100)}px`;
   }
 
@@ -178,8 +216,11 @@ function bounds(points, pad) {
   return [minX - pad, minY - pad, maxX + pad, maxY + pad];
 }
 
-function inside([minX, minY, maxX, maxY], [vx, vy, vw, vh], edge) {
-  return minX >= vx + edge && minY >= vy + edge && maxX <= vx + vw - edge && maxY <= vy + vh - edge;
+// Is the box inside the middle part (keep) of the view?
+function inside([minX, minY, maxX, maxY], [vx, vy, vw, vh], keep) {
+  const ex = (vw * (1 - keep)) / 2;
+  const ey = (vh * (1 - keep)) / 2;
+  return minX >= vx + ex && minY >= vy + ey && maxX <= vx + vw - ex && maxY <= vy + vh - ey;
 }
 
 // "320 mm forward · 45 mm right · facing 37° right"

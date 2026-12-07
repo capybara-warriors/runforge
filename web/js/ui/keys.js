@@ -7,7 +7,7 @@ import { typing } from "./dom.js";
 const ARROWS = { ArrowUp: "forward", ArrowDown: "back", ArrowLeft: "left", ArrowRight: "right" };
 
 // app: { blocked(), move(dir), stepBy(d), setStep(i), undo(), note(), toggleKeys(), main(),
-//        step(), startOver(), copy(), stop(), restart(), arcs(), mark(), setTab(kind),
+//        step(), clearRun(), copy(), stop(), restart(), arcs(), mark(), setTab(kind),
 //        toggleBreak(), edit(), deleteLine(), select(delta), escape() }
 export function installKeys(app) {
   // Enter and Space press a button that has the keyboard focus. Only Tab puts it there:
@@ -66,7 +66,7 @@ export function installKeys(app) {
         break;
       case "n":
       case "N":
-        app.startOver();
+        app.clearRun();
         break;
       case "c":
       case "C":

@@ -275,7 +275,8 @@ try {
   await readoutSays(/mm forward .* facing 10° left/);
   assert.notEqual(await page.getAttribute(".map-code", "points"), "0.0,-0.0", "the code's path is on the map");
   assert.ok(await page.isDisabled("[data-action=stop]"), "Stop is off once the moves have landed");
-  assert.equal(await page.getAttribute("[data-action=run]", "title"), "Run from the launch spot (Enter)");
+  assert.match(await page.getAttribute("[data-action=run]", "title"), /^Run it all again from the launch spot/);
+  assert.match(await page.textContent("[data-action=run]"), /Run again/, "at the end of the code, Run says Run again");
   ok("the arrow keys drive and every move is written as code at once; [ ] and the step buttons change the step");
   await shot("07-driving");
 
@@ -314,7 +315,39 @@ try {
   ok("Enter at the end runs from the top to DONE, every line is ticked, the end row shows");
   await shot("09-run-done");
 
+  // the end: one main button, Run again (from the launch spot); Step quiet; Back to start not lit
+  await page.waitForSelector("[data-action=run]:has-text('Run again')");
+  const lit = await page.$$eval(".code-panel .tool.primary:not(:disabled)", (els) => els.map((e) => e.dataset.action));
+  assert.deepEqual(lit, ["run"], "exactly one primary button at the end: Run");
+  assert.match(await page.textContent("[data-action=run]"), /Run again[\s\S]*from the launch spot/);
+  assert.ok(await page.isDisabled("[data-action=restart]"), "Back to start is not lit at the end");
+  assert.ok(await page.$("[data-action=step].quiet:not(:disabled)"), "Step is still there, but quiet");
+  assert.match(await page.textContent(".banner-message"), /launch spot/, "the banner says to put the robot back first");
+  assert.match(await page.textContent(".cl.end"), /added here/, "the end row says the arrow keys add moves there");
+  ok("at the end: Run again (from the launch spot) is the one primary button, Step is quiet, Back to start is not lit");
+
   // ------------------------------------------------------------ copy
+  // What the Copy button puts on the clipboard (plain http: the textarea way).
+  await page.evaluate(() => {
+    const exec = document.execCommand.bind(document);
+    document.execCommand = (cmd, ...rest) => {
+      if (cmd === "copy") window.__copied = document.querySelector("textarea.offscreen")?.value ?? null;
+      return exec(cmd, ...rest);
+    };
+  });
+  // The preview is highlighted, and its text is exactly what is copied: plain text.
+  const previewIsHighlighted = async () => {
+    assert.ok(await page.$(".code-preview .tok-method"), "the preview is highlighted");
+    assert.ok(await page.$(".code-preview .tok-num"), "numbers are highlighted");
+    await page.evaluate(() => (window.__copied = undefined));
+    await page.click("[data-action=copy-now]");
+    await page.waitForFunction(() => typeof window.__copied === "string");
+    const [copied, shown] = await page.evaluate(() => [window.__copied, document.querySelector(".code-preview").textContent]);
+    assert.equal(copied, shown, "the copied text is the preview's text");
+    assert.doesNotMatch(copied, /<span|tok-/, "plain text, no markup");
+    await page.evaluate(() => (window.__copied = undefined));
+    return copied;
+  };
   await page.keyboard.press("c");
   await page.waitForSelector("dialog.copy-dialog[open]");
   assert.equal(await page.textContent("dialog.copy-dialog h2"), "Copy the code");
@@ -324,6 +357,7 @@ try {
   await page.click("[data-action=copy-now]");
   await page.waitForFunction(() => document.querySelector(".copy-status").textContent !== "");
   ok(`copy "just the moves": the preview starts with robot. (${(await page.textContent(".copy-status")).trim()})`);
+  assert.equal(await previewIsHighlighted(), preview);
   await shot("10-copy-moves");
 
   await page.click("[data-option=complete]");
@@ -331,6 +365,7 @@ try {
   assert.match(preview, /DriveBase\(/);
   assert.match(preview, /robot\.straight\(20\)\nrobot\.turn\(5, absolute=True\)\nrobot\.straight\(50\)/);
   assert.match(await page.textContent(".copy-blurb"), /Pybricks Code/);
+  assert.equal(await previewIsHighlighted(), preview);
   ok("copy \"complete program\": DriveBase( and the moves");
   await shot("11-copy-complete");
 
@@ -341,7 +376,17 @@ try {
   assert.match(await page.textContent(".code-preview"), /def run_A\(bot\):/);
   assert.ok(await page.isVisible("[data-action=download-all]"));
   assert.doesNotMatch(await page.textContent("dialog.copy-dialog"), /attempt/i);
+  for (const name of ["bot.py", "main.py", "run_A.py"]) {
+    await page.click(`[data-file='${name}']`);
+    const copied = await previewIsHighlighted();
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click("[data-action=download-file]")]);
+    assert.equal(file.suggestedFilename(), name);
+    const parts = [];
+    for await (const chunk of await file.createReadStream()) parts.push(chunk);
+    assert.equal(Buffer.concat(parts).toString("utf8"), copied, `${name}: the download is the same plain text`);
+  }
   ok("copy \"starter kit\": three files (the run is run_A.py), each with copy and download, and download all three");
+  ok("the copy previews are highlighted (moves, complete, each starter file); copied and downloaded text is the same plain text");
   await shot("12-copy-starter");
   await page.keyboard.press("Escape");
   await page.waitForSelector("dialog[open]", { state: "detached" });
@@ -439,6 +484,7 @@ try {
   assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 0, "no line is ticked");
   assert.ok(await page.isVisible(".cl[data-line='0'].cursor"), "the cursor is on line 1");
   assert.match(await page.textContent(".banner-message"), /launch spot/);
+  assert.match(await page.textContent("#key-hints"), /n clear run/, "the key hints say n is Clear run");
   ok("Back to start (r): the map robot is on START facing ahead, no ticks, cursor on line 1, the banner says where the robot goes");
   await shot("13-back-to-start");
 
@@ -726,20 +772,170 @@ try {
   await page.click("[data-action=settings-close]");
   ok("dark and light themes: saved as runforge-theme, set on <html>, switchable in the settings");
 
-  // ------------------------------------------------------------ Start over
+  // ------------------------------------------------------------ Clear run
   await page.click("[data-action=connect]");
   await pausedAt(0);
+  assert.ok(await page.isEnabled("[data-action=clear-run]"), "Clear run is on: there is code to clear");
+  assert.equal(await page.$eval("[data-action=clear-run]", (el) => getComputedStyle(el).borderTopStyle), "solid", "solid, not dotted");
+  assert.doesNotMatch(await page.textContent("#app"), /start over/i, "nothing says start over any more");
   await page.keyboard.press("n");
   await page.waitForSelector("dialog[open]");
-  assert.match(await page.textContent("dialog[open]"), /Start over\?[\s\S]*This empties the code\./);
-  await shot("25-start-over-confirm");
+  assert.match(await page.textContent("dialog[open]"), /Clear this run\?[\s\S]*This empties the code\./);
+  await shot("25-clear-run-confirm");
   await page.click("dialog[open] .btn.danger");
   await codeIs([]);
   await atStart();
   await page.waitForSelector(".code-empty:not([hidden])");
   await readoutSays(AT_START);
   assert.equal(await savedProgram().then((p) => JSON.parse(p).lines.length), 0);
-  ok("Start over (n): after a confirm the code is empty, the map robot is on START");
+  await page.waitForSelector("[data-action=clear-run]:disabled");
+  ok("Clear run (n): on with code, asks first, then the code is empty, the map robot is on START, and it is off with no code");
+
+  // ------------------------------------------------------------ smooth arcs: a second way to run the same path
+  await page.click("[data-action=settings]");
+  assert.match(await page.textContent("dialog.settings"), /Smooth arcs[\s\S]*Worth it/);
+  await page.click(".switch-row");
+  await page.click("[data-action=settings-close]");
+  await page.waitForSelector("dialog[open]", { state: "detached" });
+  await page.reload();
+  await page.waitForSelector(".run-as:not([hidden])");
+  assert.equal((await saved()).arcs, true);
+  assert.equal(await state("s.config.arcs"), true);
+  assert.match(await page.textContent(".run-as"), /Run as:\s*Steps\s*s?\s*Smooth arcs/);
+  ok("Smooth arcs on, then a reload: still on; the toggle reads Run as: Steps | Smooth arcs");
+  await page.click("[data-action=connect]");
+  await pausedAt(0);
+  assert.ok(await page.isVisible("[data-action=mark-spot]"), "Mark a spot shows in Steps with arcs on");
+  assert.match(await page.textContent("#key-hints"), /mark a spot/);
+
+  // zoom: small moves leave it alone; a move near the edge zooms out once, in a big jump
+  const scale = () => page.evaluate(() => window.__runforge.map.scale());
+  const flashes = () => page.evaluate(() => window.__runforge.flashes());
+  await page.keyboard.press("2"); // 10 mm
+  const scale0 = await scale();
+  let flashCount = await flashes();
+  await page.keyboard.press("ArrowUp");
+  await page.waitForSelector(".cl[data-line='0'].jog-flash", { timeout: 5000 });
+  await idle();
+  assert.equal(await flashes(), flashCount + 1, "the added line flashed");
+  await page.keyboard.press("ArrowUp");
+  await page.waitForSelector(".cl[data-line='0'].jog-flash .num-tok.num-flash", { timeout: 5000 });
+  await idle();
+  await codeIs(["robot.straight(20)"]);
+  assert.equal(await flashes(), flashCount + 2, "the changed line flashed, with its number");
+  await page.keyboard.press("ArrowUp");
+  await idle();
+  assert.equal(await scale(), scale0, "small moves don't change the zoom");
+  ok("an arrow key flashes the line it adds, and the line and number it changes; small moves keep the zoom");
+  await page.keyboard.press("5"); // 100 mm · 30°
+  const scales = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press("ArrowUp");
+    await idle();
+    await page.waitForTimeout(50);
+    scales.push(await scale());
+  }
+  await codeIs(["robot.straight(430)"]);
+  const jumps = [scale0, ...scales].filter((v, i, all) => i && v !== all[i - 1]);
+  assert.equal(jumps.length, 1, `one zoom change while driving 400 mm forward (${[scale0, ...scales].map((v) => v.toFixed(3)).join(", ")})`);
+  assert.ok(scale0 / jumps[0] >= 1.4, "and it zooms out in one big jump");
+  ok(`driving 400 mm out: the map zooms out once, in one jump (${scale0.toFixed(3)} -> ${jumps[0].toFixed(3)} px/mm)`);
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("ArrowRight");
+    await idle();
+  }
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("ArrowUp");
+    await idle();
+  }
+  const stepCode = await state("s.code('steps')");
+  assert.equal(stepCode.length, 3);
+
+  // ran, not flashed
+  flashCount = await flashes();
+  await page.keyboard.press("r");
+  await atStart();
+  await page.keyboard.press("Enter");
+  await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
+  assert.equal(await flashes(), flashCount, "lines that merely ran don't flash");
+  assert.equal(await page.$$eval(".cl.jog-flash", (els) => els.length), 0, "no line is flashing");
+  ok("lines that merely ran don't flash");
+
+  // the arcs view: what it is, and the warning with no spots marked
+  await page.keyboard.press("r");
+  await atStart();
+  await page.keyboard.press("a");
+  await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
+  assert.match(await page.textContent("[data-value=arc-note]"), /the same path as one flowing drive[\s\S]*switch to Steps/);
+  assert.match(await page.textContent("[data-value=arc-warn]"), /No spots marked[\s\S]*cuts the corners[\s\S]*press p/);
+  assert.ok(await page.isHidden("[data-action=mark-spot]"));
+  const arcLines = await state("s.code('arc')");
+  assert.ok(arcLines.length >= 2 && /^robot\.arc\(/.test(arcLines[0]), arcLines.join(" / "));
+  await shot("27-arcs-view");
+  ok("the arcs view says what it is, and warns that with no spots it cuts the corners");
+
+  // the map robot drives along the arc, not jumping to its end (the pretend hub at real speed)
+  await page.evaluate(() => (window.__runforge.hub._scale = 1));
+  const sentBefore = await state("s.movingSince || 0");
+  await page.keyboard.press(" "); // one line: the arc
+  await until("s.state.debug && s.state.debug.status === 'running' && s.state.debug.current === 0");
+  await page.waitForSelector("[data-action=clear-run]:disabled");
+  const arc = await page.evaluate(async () => {
+    const { parseLine, lineMotion } = await import("./js/core/lines.js");
+    const { RUN_SPEED } = await import("./js/core/session.js");
+    const s = window.__runforge.session;
+    const lines = s.code("arc", { robot: "robot", C: "right_arm", D: "left_arm", gears: "set_gears" });
+    return { stmt: parseLine(lines[0]).stmt, ms: lineMotion(lines, 0, RUN_SPEED).ms };
+  });
+  await page.waitForFunction(([ms, t0]) => {
+    const since = window.__runforge.session.movingSince;
+    return since > t0 && Date.now() - since >= ms * 0.45;
+  }, [arc.ms, sentBefore], { timeout: 10000 });
+  const mid = await page.evaluate(() => window.__runforge.map.robotPose);
+  await page.screenshot({ path: join(SHOTS, "28-arc-moving.png") });
+  // A right-hand arc from the launch spot facing ahead: its centre is radius mm to the right.
+  const centre = [0, arc.stmt.radius];
+  const off = Math.abs(Math.hypot(mid[0] - centre[0], mid[1] - centre[1]) - arc.stmt.radius);
+  assert.ok(off < 5, `the robot is on the arc (${off.toFixed(1)} mm off; pose ${mid.map((n) => n.toFixed(0)).join(", ")})`);
+  const angle = (Math.atan2(mid[0], arc.stmt.radius - mid[1]) * 180) / Math.PI; // how far round
+  assert.ok(angle > arc.stmt.angle * 0.15 && angle < arc.stmt.angle * 0.85, `part-way round: ${angle.toFixed(0)}° of ${arc.stmt.angle}°`);
+  assert.ok(Math.abs(mid[2] - angle) < 3, "facing along the arc");
+  await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
+  await pausedAt(1);
+  ok(`while robot.arc(radius=${arc.stmt.radius}, angle=${arc.stmt.angle}) moves, the map robot is on the arc, part-way round (${angle.toFixed(0)}°), facing along it; Clear run is off`);
+
+  // in the middle of an arcs run the arrow keys say what to do
+  await page.keyboard.press("ArrowUp");
+  await page.waitForFunction(() => /middle of a Smooth arcs run/.test(document.querySelector(".banner-message").textContent));
+  assert.equal(await state("s.state.kind"), "arc");
+  ok("an arrow key in the middle of an arcs run: the banner says what to do instead");
+
+  // at the end, an arrow key switches back to the Steps and drives
+  await page.keyboard.press("Enter");
+  await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
+  await page.keyboard.press("2");
+  await page.keyboard.press("ArrowUp");
+  await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
+  await page.waitForFunction(() => /Switched to Steps to drive/.test(document.querySelector("#toast")?.textContent || ""));
+  await idle();
+  await codeIs([...stepCode.slice(0, 2), stepCode[2].replace(/\d+/, (n) => String(Number(n) + 10))]);
+  ok("an arrow key at the end of an arcs run switches to Steps (and says so) and drives: the last line grows by 10 mm");
+
+  // a spot marked: no warning
+  await page.keyboard.press("p");
+  await page.waitForSelector("dialog[open] input");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("dialog[open]", { state: "detached" });
+  await until("s.code('steps').some((l) => l.startsWith('# spot 1'))");
+  await page.keyboard.press("r");
+  await atStart();
+  await page.keyboard.press("a");
+  await page.waitForSelector("[data-value=arc-note]:not([hidden])");
+  assert.ok(await page.isHidden("[data-value=arc-warn]"), "no warning once a spot is marked");
+  await shot("29-arcs-with-spot");
+  ok("with a spot marked (p) the arcs view has no warning");
+  await page.keyboard.press("s");
+  await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
   const before = { setup: await saved(), program: await savedProgram() };
 
   // ------------------------------------------------------------ ?demo
@@ -752,10 +948,21 @@ try {
   await demo.waitForFunction(() => window.__runforge.session.code("steps").length === 1);
   page = demo;
   await shot("26-demo");
+  // the demo keeps its own settings across a reload (in its own keys)
+  await demo.click("[data-action=settings]");
+  await demo.click(".switch-row");
+  await demo.click("[data-action=settings-close]");
+  await demo.waitForSelector("dialog[open]", { state: "detached" });
+  await demo.reload();
+  await demo.waitForFunction(() => window.__runforge && window.__runforge.session.state.phase === "paused", null, { timeout: 15000 });
+  assert.equal(await demo.evaluate(() => window.__runforge.session.config.arcs), true, "the demo's Smooth arcs survive a reload");
+  assert.equal(await demo.evaluate(() => window.__runforge.session.code("steps").length), 1, "and so does its code");
+  assert.equal(await demo.evaluate(() => JSON.parse(localStorage.getItem("runforge.demo:runforge.setup.v1")).team), "Demo");
+  await demo.close();
   page = (await context.pages())[0];
   assert.deepEqual(await saved(), before.setup);
   assert.equal(await savedProgram(), before.program);
-  ok("?demo goes straight to driving and doesn't touch the saved setup or program");
+  ok("?demo goes straight to driving, keeps its own settings and code across a reload, and doesn't touch the saved setup or program");
 
   assert.deepEqual(pageErrors, [], "no errors on the page");
   ok("no errors on the page");

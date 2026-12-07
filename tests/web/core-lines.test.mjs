@@ -5,9 +5,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { INTERNAL_NAMES, namesFromConfig, stepsCode } from "../../web/js/core/codegen.js";
+import { INTERNAL_NAMES, namesFromConfig, simulate, stepsCode } from "../../web/js/core/codegen.js";
 import { defaults } from "../../web/js/core/config.js";
-import { displayLine, isCodeLine, lineNumbers, mergeLines, movesFromLines, parseLine, renderLine, setLineNumber, wireCommand } from "../../web/js/core/lines.js";
+import { displayLine, isCodeLine, lineMotion, lineNumbers, mergeLines, moveTime, movesFromLines, nearestHeading, parseLine, renderLine, setLineNumber, wireCommand } from "../../web/js/core/lines.js";
 import { STARTER_NAMES, completeProgram, movesText, starterKit } from "../../web/js/core/programs.js";
 import { compileFile } from "../../web/js/hub/compiler.js";
 
@@ -492,4 +492,63 @@ describe("every accepted line still compiles in the copy outputs", () => {
     for (const line of lines) assert.ok(parseLine(line, TEAM).ok, line);
     assert.equal(movesText(lines), lines.join("\n") + "\n");
   });
+});
+
+// ---------------------------------------------------------------- a line in motion (round 6)
+
+test("moveTime: speeds up, cruises, slows down; a short move never reaches full speed", () => {
+  const speed = { mm: 350, deg: 350 };
+  const ms = (stmt) => Math.round(moveTime(stmt, speed));
+  assert.equal(ms({ op: "straight", mm: 175 }), 1000); // exactly reaches full speed: two half-second ramps
+  assert.equal(ms({ op: "straight", mm: -175 }), 1000);
+  assert.equal(ms({ op: "straight", mm: 700 }), 2500);
+  assert.equal(ms({ op: "straight", mm: 7 }), 200);
+  assert.equal(ms({ op: "turn", deg: 90, absolute: false }), 717);
+  assert.equal(ms({ op: "turn", deg: 350, absolute: true, swing: 10 }), 239, "an absolute turn takes as long as the way it really swings");
+  assert.equal(ms({ op: "arc", radius: 694, angle: 99 }), 3926);
+  assert.equal(ms({ op: "motor", port: "C", speed: 200, deg: -90 }), 450);
+  assert.equal(ms({ op: "wait", ms: 500 }), 500);
+  assert.equal(ms({ op: "gears", left: null, right: null }), 0);
+  assert.equal(ms({ op: "note", text: "x" }), 0);
+});
+
+test("lineMotion: the robot follows the line's own shape, and ends where the line ends", () => {
+  const speed = { mm: 350, deg: 350 };
+  const lines = ["robot.straight(200)", "robot.turn(90, absolute=True)", "robot.arc(radius=694, angle=99)", "robot.turn(-170, absolute=True)", "# a note", "left_arm.run_angle(200, 90)"];
+  const near = (a, b, what) => a.forEach((x, i) => assert.ok(Math.abs(x - b[i]) < 0.01, `${what}: ${a} vs ${b}`));
+  const ends = simulate(lines).lineEnds;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lineMotion(lines, i, speed);
+    near(m.at(0), i ? ends[i - 1] : [0, 0, 0], `line ${i} starts where the last one ended`);
+    near(m.from, m.at(0), "from");
+    near(m.to, ends[i], "to");
+    near(m.at(5).slice(0, 2), ends[i].slice(0, 2), "past the end it stays at the end");
+    near(m.at(-1), m.from, "before the start it stays at the start");
+  }
+  // a straight: half way along it
+  near(lineMotion(lines, 0, speed).at(0.5), [100, 0, 0], "half a straight");
+  // a turn on the spot: the place stays, the heading swings
+  near(lineMotion(lines, 1, speed).at(0.5), [200, 0, 45], "half a turn");
+  // an arc: every point on the way is on the circle (radius 694, centre to the robot's right), not on the chord
+  const arc = lineMotion(lines, 2, speed);
+  const centre = [200 - 694, 0];
+  for (const f of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+    const [x, y, h] = arc.at(f);
+    assert.ok(Math.abs(Math.hypot(x - centre[0], y - centre[1]) - 694) < 2, `at ${f} the robot is on the arc`);
+    assert.ok(Math.abs(h - (90 + 99 * f)) < 0.01, "and faces along it");
+  }
+  const mid = arc.at(0.5);
+  assert.ok(Math.hypot(mid[0] - arc.from[0], mid[1] - arc.from[1]) > 300 && Math.hypot(mid[0] - arc.to[0], mid[1] - arc.to[1]) > 300, "the midpoint is at neither end");
+  assert.equal(Math.round(arc.ms), 3926);
+  // an absolute turn goes the short way: from 189 to -170 is 1 degree, not 359 back
+  const short = lineMotion(lines, 3, speed);
+  near([short.at(0.5)[2]], [189.5], "the short way round");
+  assert.ok(short.ms < 100);
+  // a note and a motor line leave the robot where it is
+  near(lineMotion(lines, 4, speed).at(0.5), ends[3], "a note");
+  assert.equal(lineMotion(lines, 4, speed).ms, 0);
+  assert.equal(Math.round(lineMotion(lines, 5, speed).ms), 450);
+  assert.equal(lineMotion(lines, 9, speed), null);
+  assert.equal(nearestHeading(-170, 189), 190);
+  assert.equal(nearestHeading(350, 0), -10);
 });

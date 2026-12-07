@@ -259,10 +259,11 @@ export function clearProgress(storage) {
 
 // The one program: its step-code lines (RunForge's own names) and its breakpoints.
 export function loadProgram(storage) {
-  const program = { lines: [], breaks: { steps: [], arc: [] } };
+  const program = { lines: [], breaks: { steps: [], arc: [] }, kind: "steps" }; // kind = which way to run it
   try {
     const data = JSON.parse((storage && storage.getItem(PROGRAM_KEY)) || "null");
     if (isObject(data) && Array.isArray(data.lines)) program.lines = data.lines.filter((line) => typeof line === "string");
+    if (isObject(data) && data.kind === "arc") program.kind = "arc";
     for (const kind of ["steps", "arc"]) {
       const list = isObject(data) && isObject(data.breaks) && data.breaks[kind];
       if (Array.isArray(list)) program.breaks[kind] = list.filter((b) => Number.isInteger(b) && b >= 0);

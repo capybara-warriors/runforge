@@ -1,15 +1,18 @@
 // The page: picks the hub (real, or pretend for ?demo / ?fake), makes the Session, and
 // redraws the screen from session.state on every "change".
 //
-//   ?demo        pretend hub, a ready-made setup, straight into driving; nothing is
-//                saved over this browser's real setup or program
+//   ?demo        pretend hub, a ready-made setup, straight into driving; the demo keeps
+//                its own setup and program (under "runforge.demo:" keys), so nothing is
+//                saved over this browser's real setup or program, and a reload keeps the
+//                demo's settings (Smooth arcs) and code
 //   ?fake        the pretend hub everywhere (onboarding too), real localStorage
 //   ?fake=fast   the same, 20x faster (the end-to-end tests)
 
 import "./theme.js"; // first: the page gets its colours before anything draws
 import { INTERNAL_NAMES, simulate } from "../core/codegen.js";
 import * as configStore from "../core/config.js";
-import { STEPS, Session } from "../core/session.js";
+import { lineMotion } from "../core/lines.js";
+import { RUN_SPEED, STEPS, Session } from "../core/session.js";
 import { WebBluetoothHub } from "../hub/ble.js";
 import { HubError } from "../hub/errors.js";
 import { FakeHub } from "../hub/fake.js";
@@ -44,6 +47,23 @@ class MemoryStorage {
   }
 }
 
+// The demo's own corner of localStorage: the same keys with "runforge.demo:" in front.
+class PrefixedStorage {
+  constructor(storage, prefix) {
+    this.storage = storage;
+    this.prefix = prefix;
+  }
+  getItem(k) {
+    return this.storage.getItem(this.prefix + k);
+  }
+  setItem(k, v) {
+    this.storage.setItem(this.prefix + k, v);
+  }
+  removeItem(k) {
+    this.storage.removeItem(this.prefix + k);
+  }
+}
+
 function browserStorage() {
   try {
     const s = window.localStorage;
@@ -62,9 +82,9 @@ const FAST = params.get("fake") === "fast" || params.get("demo") === "fast";
 
 const hub = FAKE ? new FakeHub({ delayScale: FAST ? 0.05 : 1 }) : new WebBluetoothHub();
 const gate = new HubGate(hub);
-const storage = DEMO ? new MemoryStorage() : browserStorage();
+const storage = DEMO ? new PrefixedStorage(browserStorage(), "runforge.demo:") : browserStorage();
 
-let config = DEMO ? demoConfig() : configStore.load(storage);
+let config = DEMO ? configStore.load(storage) || demoConfig() : configStore.load(storage);
 const firstRun = !config;
 const bootErrors = config ? configStore.validate(config).errors : [];
 const session = new Session({ config: config || configStore.defaults(), storage });
@@ -82,7 +102,15 @@ function demoConfig() {
 const ui = {
   errorsSeen: 0,
   errorsLast: null,
+  lastKey: null, // "move" after an arrow key: only those changes flash in the code
+  prevSteps: null, // the step code as last drawn, to see what an arrow key changed
+  flash: null, // { lines, nums, until }: what the arrow keys just changed
+  flashes: 0, // how many times a line has flashed (the tests read it)
+  switchedSeen: undefined, // the session.switchedToSteps already said
+  fitEpoch: 0, // the map starts its zoom over when this changes (Back to start, Clear run)
+  hadDebug: false,
 };
+const reducedMotion = () => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
 // ---------------------------------------------------------------- the page
 
@@ -192,12 +220,19 @@ function nudgeSize(unit) {
 }
 
 const actions = {
-  move: (dir) => session.move(dir),
+  move(dir) {
+    ui.lastKey = "move";
+    return session.move(dir);
+  },
   setStep: (i) => session.setStep(i),
   stepBy: (d) => session.stepBy(d),
-  undo: () => session.undo(),
+  undo() {
+    ui.lastKey = "undo";
+    return session.undo();
+  },
   async note() {
-    if (kindNow() === "arc") return toast("Notes go in the step code. Press s to see it.");
+    ui.lastKey = "note";
+    if (kindNow() === "arc") return toast("Notes go in the Steps. Press s to see them.");
     if (lineMoving()) return toast("Wait until the robot stops, then add the note.");
     const at = codePanel.noteLine();
     const label = at === null ? "A note for the code, where the robot is now" : `A note for the code, above line ${at + 1}`;
@@ -207,6 +242,7 @@ const actions = {
   },
   async mark() {
     if (!session.config.arcs) return;
+    ui.lastKey = "mark";
     if (session.state.phase !== "paused") return session.mark("");
     const number = session.code("steps", INTERNAL_NAMES).filter((l) => /^#\s*spot \d+/.test(l.trim())).length + 1;
     const name = await ask({ title: `Must-hit spot ${number}`, label: "Name it (or just press Enter)", placeholder: "the lever", okLabel: "Mark it" });
@@ -226,9 +262,11 @@ const actions = {
   },
   stop: () => session.stop(),
   restart: () => session.state.debug && session.restart(),
-  async startOver() {
-    if (!session.code("steps").length && !session.state.debug) return;
-    const ok = await confirmBox({ title: "Start over?", text: "This empties the code. The robot's setup stays.", okLabel: "Empty the code", danger: true });
+  // Clear run (n): empty the code, after asking. Not while the robot is moving.
+  async clearRun() {
+    if (!session.code("steps").length) return;
+    if (session.canStop() || lineMoving()) return toast("Wait until the robot stops, then clear the run.");
+    const ok = await confirmBox({ title: "Clear this run?", text: "This empties the code. The robot's setup stays.", okLabel: "Clear run", danger: true });
     if (!ok) return;
     codePanel.clearSelection();
     await session.startOver();
@@ -270,9 +308,15 @@ const actions = {
   // the code panel's lines
   toggleBreak: (i) => (session.toggleBreak(i, kindNow()), render()),
   numbers: (i) => session.numbers(i),
-  setNumber: (i, n, text) => session.setNumber(i, n, text),
+  setNumber(i, n, text) {
+    ui.lastKey = "edit";
+    return session.setNumber(i, n, text);
+  },
   nudgeSize,
-  deleteLine: (i) => session.deleteLine(i),
+  deleteLine(i) {
+    ui.lastKey = "edit";
+    return session.deleteLine(i);
+  },
   changed: () => render(),
 };
 
@@ -417,8 +461,8 @@ function pinsOf(lines, sim) {
 
 // Where the map robot is: wherever the code has got to, and nowhere else. On START facing
 // ahead with no program on the hub (before the first key, after Stop, Back to start or
-// Start over) and while the code is being sent; else at the end of the line moving now, or
-// of the line before the cursor.
+// Clear run) and while the code is being sent; else at the end of the line moving now, or
+// of the line before the cursor. (While a line moves, driveRobot() moves it along the line.)
 function robotPose(sim, d) {
   if (!d || d.status === "starting") return [0, 0, 0];
   const i = d.current !== null && d.current !== undefined ? d.current : d.cursor - 1;
@@ -426,11 +470,16 @@ function robotPose(sim, d) {
   return sim.lineEnds[Math.min(i, sim.lineEnds.length - 1)];
 }
 
-// The Run button: what it does to the robot right now.
+// The cursor is past the last line: the run is over (or the arrow keys add at the end).
+const atEnd = (d, count) => Boolean(d) && count > 0 && d.cursor >= count;
+
+// The Run button: what it does to the robot right now. At the end it is the one main
+// button: "Run again", from the launch spot (it goes back to the start by itself).
 function runInfo(d, count) {
   if (d && d.status === "paused" && d.cursor > 0 && d.cursor < count) {
     return { label: "Continue", title: `Carry on from line ${d.cursor + 1}`, hint: "continue" };
   }
+  if (atEnd(d, count)) return { label: "Run again", sub: "from the launch spot", title: "Run it all again from the launch spot (put the robot back there first)", hint: "run again from the launch spot" };
   return { label: "Run", title: "Run from the launch spot", hint: "run from the launch spot" };
 }
 
@@ -438,7 +487,13 @@ function runInfo(d, count) {
 function keyHints(state, motorKeys, count, run) {
   const arcs = session.config.arcs;
   const phase = state.phase;
-  const drive = motorKeys ? [["← →", "pick a motor"], ["↑ ↓", "move it"]] : [["↑ ↓", "drive"], ["← →", "turn"]];
+  let drive = motorKeys ? [["← →", "pick a motor"], ["↑ ↓", "move it"]] : [["↑ ↓", "drive"], ["← →", "turn"]];
+  if (kindNow() === "arc") {
+    // The arrow keys change the Steps: at the start or the end they switch back to them.
+    const d = state.debug;
+    const middle = d && d.cursor > 0 && d.cursor < count;
+    drive = middle ? [] : [["↑ ↓ ← →", "drive (back to Steps)"]];
+  }
   if (phase === "driving") return [["x", "stop the robot now"], ["Space", "pause after this line"]];
   if (["uploading", "calibrating"].includes(phase)) return [["x", "stop the robot now"]];
   if (phase === "paused") {
@@ -446,7 +501,7 @@ function keyHints(state, motorKeys, count, run) {
       ...drive,
       count && ["Enter", run.hint],
       count && ["Space", "one line"],
-      ["r", "back to start"],
+      !(count && state.debug && state.debug.cursor >= count) && ["r", "back to start"], // (at the end, Run again does it)
       ["u", "undo"],
       ["#", "note"],
       arcs && !motorKeys && ["p", "mark a spot"],
@@ -454,7 +509,7 @@ function keyHints(state, motorKeys, count, run) {
     ].filter(Boolean);
   }
   if (phase === "ready") {
-    return [["↑ ↓ ← →", "drive"], count && ["Enter", "run from the launch spot"], count && ["Space", "one line"], count && ["n", "start over"], count && ["c", "copy"], arcs && ["s a", "pick the code"]].filter(Boolean);
+    return [["↑ ↓ ← →", "drive"], count && ["Enter", "run from the launch spot"], count && ["Space", "one line"], count && ["n", "clear run"], count && ["c", "copy"], arcs && ["s a", "run as"]].filter(Boolean);
   }
   return [[[], "Connect the hub to drive."]];
 }
@@ -483,27 +538,41 @@ function render() {
   root.dataset.keys = motorKeys ? "motor" : "drive";
   banner.render(state);
 
+  // An arrow key in the arcs view went back to the Steps: say so, once.
+  if (session.switchedToSteps && session.switchedToSteps !== ui.switchedSeen) {
+    ui.switchedSeen = session.switchedToSteps;
+    toast("Switched to Steps to drive.");
+  }
+
   // The map comes from the code alone: the path, the spots, and the robot where the code
-  // has got to.
+  // has got to. Back to start (the program on the hub ends) lets the zoom start over.
+  if (ui.hadDebug && !state.debug) ui.fitEpoch += 1;
+  ui.hadDebug = Boolean(state.debug);
   const steps = session.code("steps", INTERNAL_NAMES);
   const stepsSim = simulate(steps);
   const arcSim = cfg.arcs ? simulate(session.code("arc", INTERNAL_NAMES)) : null;
   const pose = robotPose(kind === "arc" && arcSim ? arcSim : stepsSim, d);
+  const driving = startDriving(d);
   map.update({
     config: cfg,
     pose,
+    driving,
     codePath: stepsSim.path,
     arcPath: arcSim ? arcSim.path : null,
     pins: pinsOf(steps, stepsSim),
-    fitKey: steps.length ? "code" : "empty",
+    fitKey: steps.length ? `code-${ui.fitEpoch}` : "empty",
     legend: [{ kind: "code", text: "the code" }, cfg.arcs && { kind: "arc", text: "smooth arcs" }].filter(Boolean),
   });
-  setText(readout, poseText(pose));
+  if (!driving) setText(readout, poseText(pose));
 
   const run = runInfo(d, lines.length);
   controls.render(state, cfg, { hints: keyHints(state, motorKeys, lines.length, run) });
 
+  const flash = kind === "steps" ? jogFlash(d) : null;
+  ui.prevSteps = session.code("steps");
+
   const stoppable = session.canStop();
+  const end = atEnd(d, lines.length);
   codePanel.render({
     lines,
     kind,
@@ -515,14 +584,112 @@ function render() {
     status: statusText(d, lines.length),
     empty: connected ? "Drive with the arrow keys. Every move is written here as code." : "Connect the hub, then drive with the arrow keys. Every move is written here as code.",
     run: { ...run, enabled: canGo() },
+    atEnd: end,
     canStep: canStep(),
     canStop: stoppable,
-    canRestart: Boolean(state.debug) && !stoppable,
+    // Back to start is for leaving a run part-way: at the end, Run again does it.
+    canRestart: Boolean(state.debug) && !stoppable && !end,
     canCopy: lines.length > 0,
-    canStartOver: session.code("steps").length > 0 && !stoppable,
+    canClear: session.code("steps").length > 0 && !stoppable && !lineMoving(),
+    mark: cfg.arcs && kind === "steps" ? { enabled: connected && state.phase === "paused" && !motorKeys } : null,
+    arcWarn: kind === "arc" && steps.length > 0 && !steps.some((l) => /^#\s*spot \d+/.test(l.trim())),
+    flash,
   });
 
   renderMessages(state.errors);
+}
+
+// What the arrow keys just changed in the step code: the lines from cursor - jogged up to
+// the cursor that differ from the code as last drawn, and in a line that was there
+// before, the numbers that changed. Only after an arrow key (not undo, not a typed number).
+function jogFlash(d) {
+  const now = session.code("steps");
+  const before = ui.prevSteps;
+  if (ui.flash && (Date.now() >= ui.flash.until || !d || d.status === "starting" || d.status === "running")) ui.flash = null; // a run puts it out
+  if (!before || !d || !(d.jogged > 0) || ui.lastKey !== "move" || sameLines(before, now)) return ui.flash;
+  let head = 0;
+  while (head < now.length && head < before.length && now[head] === before[head]) head += 1;
+  let tail = 0;
+  while (tail < now.length - head && tail < before.length - head && now[now.length - 1 - tail] === before[before.length - 1 - tail]) tail += 1;
+  const lines = new Set();
+  const nums = new Map();
+  for (let i = Math.max(head, d.cursor - d.jogged); i < Math.min(now.length - tail, d.cursor); i++) {
+    lines.add(i);
+    // The same line with a number changed: mark that number (a new line is all new).
+    const old = now.length === before.length ? before[i] : null;
+    const changed = old === null ? null : changedNumbers(old, now[i], session.numbers(i));
+    if (changed && changed.size) nums.set(i, changed);
+  }
+  if (!lines.size) return ui.flash;
+  ui.flashes += 1;
+  ui.flash = { lines, nums, until: Date.now() + 700, at: Date.now() };
+  return ui.flash;
+}
+
+const sameLines = (a, b) => a.length === b.length && a.every((line, i) => line === b[i]);
+
+// Which of a line's numbers (session.numbers(i): positions in the new text) differ from
+// the line before the change. null when the words around the numbers changed too.
+function changedNumbers(oldLine, newLine, numbers) {
+  const NUM = /-?\d+(?:\.\d+)?/g;
+  if (oldLine.replace(NUM, "#") !== newLine.replace(NUM, "#")) return null;
+  const was = [...oldLine.matchAll(NUM)];
+  const is = [...newLine.matchAll(NUM)];
+  const out = new Set();
+  numbers.forEach((num, n) => {
+    const k = is.findIndex((m) => m.index === num.start || m.index + m[0].length === num.end);
+    if (k >= 0 && was[k] && was[k][0] !== is[k][0]) out.add(n);
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------- the robot in motion
+
+// While a line moves, the map robot drives along that line's own shape (a straight, a
+// turn on the spot, an arc) over about the time the hub takes, one animation frame at a
+// time; only the robot (and the readout) is touched. It holds at the end of the line if
+// the hub takes longer, and settles on the end when the line lands (render() puts it
+// there). With reduced motion it just shows the end of the line.
+const motion = { key: "", line: null, seenAt: 0, frame: 0 };
+
+function startDriving(d) {
+  const moving = Boolean(d) && d.status === "running" && d.current !== null && d.current !== undefined && !reducedMotion();
+  if (!moving) {
+    motion.key = "";
+    motion.line = null;
+    if (motion.frame) cancelAnimationFrame(motion.frame);
+    motion.frame = 0;
+    return false;
+  }
+  const lines = session.code(d.kind, INTERNAL_NAMES);
+  const key = `${d.kind}|${d.current}|${lines.join("\n")}`;
+  if (key !== motion.key) {
+    motion.key = key;
+    motion.line = lineMotion(lines, d.current, RUN_SPEED);
+    motion.seenAt = Date.now();
+  }
+  if (!motion.line) return false;
+  driveFrame();
+  return true;
+}
+
+// The gentle ease: half straight, half ease-in-out, like a robot speeding up and slowing down.
+const ease = (f) => 0.5 * f + 0.25 * (1 - Math.cos(Math.PI * f));
+
+function driveFrame() {
+  if (motion.frame) cancelAnimationFrame(motion.frame);
+  motion.frame = 0;
+  const m = motion.line;
+  if (!m) return;
+  // movingSince is when the line was sent. Just before that (the hub is setting its run
+  // speed first) it is still an older line's time: hold at the start of the line.
+  const since = session.movingSince;
+  const sent = typeof since === "number" && since >= motion.seenAt - 250;
+  const f = sent && m.ms > 0 ? Math.min(1, (Date.now() - since) / m.ms) : 0;
+  const pose = m.at(ease(f));
+  map.placeRobot(pose, true);
+  setText(readout, poseText(pose));
+  motion.frame = requestAnimationFrame(driveFrame);
 }
 
 function renderMessages(errors) {
@@ -577,7 +744,7 @@ installKeys({
   toggleKeys: actions.toggleKeys,
   main: actions.main,
   step: actions.step,
-  startOver: actions.startOver,
+  clearRun: actions.clearRun,
   copy: actions.copy,
   stop: actions.stop,
   restart: actions.restart,
@@ -611,7 +778,7 @@ render();
 
 if (FAKE) {
   // A handle for the end-to-end tests and for poking at the pretend robot by hand.
-  window.__runforge = { session, hub, gate, onboarding, storage, render };
+  window.__runforge = { session, hub, gate, onboarding, storage, render, map, flashes: () => ui.flashes };
 }
 
 if (DEMO) {

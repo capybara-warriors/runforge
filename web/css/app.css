@@ -55,6 +55,12 @@
   --focus-ring: rgba(95, 168, 240, 0.3);
   --ed-error-bg: #3B1519;
   --ed-error-text: #FFC4BF;
+  --ed-danger: #F25C54;
+  --ed-danger-text: #FF9F98;
+  --ed-flash-band: rgba(143, 184, 220, 0.42);
+  --ed-num-flash: rgba(191, 227, 255, 0.55);
+  --ed-warn-bg: #2E2410;
+  --ed-warn-text: #FBD38D;
 
   --radius: 12px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", Arial, sans-serif;
@@ -352,6 +358,7 @@ code, pre { font-family: var(--mono); }
 .launch-box { fill: var(--launch-fill); stroke: var(--launch); stroke-width: 2; stroke-dasharray: 8 6; vector-effect: non-scaling-stroke; opacity: 0.75; }
 .launch-label { fill: var(--launch); font-family: var(--font); font-weight: 800; font-size: calc(var(--u, 1) * 22px); letter-spacing: 2px; opacity: 0.85; }
 .map-robot { transition: transform 0.4s ease-out; }
+.map-robot.driving { transition: none; } /* driven along the line frame by frame */
 .robot-body { fill: var(--robot-body); fill-opacity: 0.92; }
 .robot-wheel { fill: var(--robot-wheel); }
 .robot-nose { fill: var(--robot-nose); }
@@ -545,7 +552,9 @@ code, pre { font-family: var(--mono); }
 .code-head { padding: 8px 10px; background: var(--ed-head); border-bottom: 1px solid var(--ed-border); display: flex; flex-direction: column; gap: 8px; }
 .code-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 32px; }
 .code-title { margin: 0; font-size: 18px; font-weight: 800; color: var(--ed-text); }
-.code-tabs { margin-left: auto; padding: 3px; background: var(--ed-bg); }
+.run-as { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.run-as-label { font-size: 14px; font-weight: 700; color: var(--ed-muted); white-space: nowrap; }
+.code-tabs { padding: 3px; background: var(--ed-bg); }
 .code-tabs .seg { min-height: 30px; font-size: 14px; color: var(--ed-muted); }
 .code-tabs .seg[aria-selected="true"] { background: var(--blue); color: var(--white); }
 
@@ -571,16 +580,33 @@ code, pre { font-family: var(--mono); }
 .tool:disabled { opacity: 0.38; cursor: not-allowed; }
 .tool-run:not(:disabled) { background: var(--blue); border-color: var(--blue); color: var(--white); }
 .tool-run:hover:not(:disabled) { background: var(--ed-run-hover); border-color: var(--ed-run-hover); }
+.tool-words { display: inline-flex; flex-direction: column; align-items: flex-start; line-height: 1.1; }
+.tool-sub { font-size: 11px; font-weight: 600; opacity: 0.9; }
+/* at the end Step is still there, but quiet: Run again is the thing to press */
+.tool.quiet:not(:disabled) { background: transparent; border-color: var(--ed-border); color: var(--ed-muted); font-weight: 600; }
+.tool.quiet:hover:not(:disabled) { color: var(--ed-text); }
 .tool-stop.armed:not(:disabled) { background: var(--red); border-color: var(--red); color: var(--white); }
 .tool-copy { min-height: 34px; }
-/* Start over: quiet, on the far side from Run */
-.quiet-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1px dashed var(--ed-border); border-radius: 8px; background: transparent; color: var(--ed-muted); font-weight: 600; font-size: 14px; white-space: nowrap; cursor: pointer; }
-.quiet-btn kbd { font-size: 11px; opacity: 0.6; }
-.quiet-btn:hover:not(:disabled) { color: var(--ed-text); border-color: var(--ed-cursor); }
-.quiet-btn:disabled { opacity: 0.38; cursor: not-allowed; }
-.code-tabs:not([hidden]) ~ .quiet-btn { margin-left: 0; }
+/* Clear run: red, on the far side from Run; it asks first */
+.clear-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1.5px solid var(--ed-danger); border-radius: 8px; background: transparent; color: var(--ed-danger-text); font-weight: 700; font-size: 14px; white-space: nowrap; cursor: pointer; }
+.clear-btn kbd { font-size: 11px; opacity: 0.7; }
+.clear-btn:hover:not(:disabled) { background: var(--red); border-color: var(--red); color: var(--white); }
+.clear-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.run-as:not([hidden]) ~ .clear-btn { margin-left: 0; }
+/* Mark a spot (arcs on, Steps): quiet, at the end of the line under the toolbar */
+.mark-btn { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 9px; border: 1px solid var(--ed-border); border-radius: 8px; background: transparent; color: var(--ed-muted); font-weight: 600; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.mark-btn kbd { font-size: 11px; opacity: 0.7; }
+.mark-btn:hover:not(:disabled) { color: var(--ed-text); border-color: var(--ed-cursor); }
+.mark-btn:disabled { opacity: 0.38; cursor: not-allowed; }
 
-.code-status { padding: 5px 12px; font-size: 14px; color: var(--ed-muted); background: var(--ed-gutter); border-bottom: 1px solid var(--ed-border); }
+/* the arcs view: what it is, and the warning when no spots are marked */
+.code-note { padding: 5px 12px; font-size: 14px; color: var(--ed-text); background: var(--ed-head); border-bottom: 1px solid var(--ed-border); }
+.code-warn { display: flex; align-items: flex-start; gap: 8px; padding: 6px 12px; font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--ed-warn-text); background: var(--ed-warn-bg); border-bottom: 1px solid var(--ed-border); }
+.code-warn .icon { margin-top: 1px; color: var(--amber); }
+.code-warn[hidden], .code-note[hidden] { display: none; }
+
+.code-status-row { display: flex; align-items: center; gap: 4px 10px; min-height: 30px; padding: 3px 8px 3px 12px; font-size: 14px; color: var(--ed-muted); background: var(--ed-gutter); border-bottom: 1px solid var(--ed-border); }
+.code-status { flex: 1 1 auto; min-width: 0; }
 .code-panel[data-status="paused"] .code-status, .code-panel[data-status="running"] .code-status { color: var(--ed-text); }
 .code-scroll { flex: 1; overflow: auto; min-height: 0; background: linear-gradient(to right, var(--ed-gutter) 76px, transparent 76px); }
 .code-lines { list-style: none; margin: 0; padding: 6px 0 4px; font-family: var(--mono); font-size: 16px; line-height: 1.6; }
@@ -630,6 +656,11 @@ button.gutter:hover .bp-dot { background: var(--ed-break-hint); }
 .cl.sel { box-shadow: inset 0 0 0 1.5px var(--ed-sel); }
 .cl.end .src { font-family: var(--font); font-style: italic; font-size: 14px; color: var(--ed-muted); cursor: default; }
 @keyframes moving { 50% { background: var(--ed-pulse-band); } }
+/* an arrow key just added or changed this line (and this number): a short glow */
+.cl.jog-flash { animation: jog-flash 0.6s ease-out; }
+.num-tok.num-flash { animation: num-flash 0.6s ease-out; }
+@keyframes jog-flash { from { background: var(--ed-flash-band); } }
+@keyframes num-flash { from { background: var(--ed-num-flash); } }
 
 /* a number a kid may change: a quiet token, then a small field in place */
 .num-tok { color: var(--ed-tok-num); font-weight: 700; text-decoration: underline dotted; text-decoration-thickness: 1.5px; text-underline-offset: 4px; cursor: pointer; border-radius: 3px; }
@@ -995,7 +1026,7 @@ body.onboarding-open .app { visibility: hidden; }
 /* ---------------------------------------------------------------- smaller screens */
 
 @media (max-width: 1200px) {
-  .tool kbd, .quiet-btn kbd { display: none; }
+  .tool kbd, .clear-btn kbd, .mark-btn kbd { display: none; }
   .tool { padding: 0 9px; }
 }
 @media (max-width: 1100px) {
@@ -1014,11 +1045,11 @@ body.onboarding-open .app { visibility: hidden; }
   .cl { grid-template-columns: 66px minmax(0, 1fr) auto; }
   .code-scroll { background: linear-gradient(to right, var(--ed-gutter) 66px, transparent 66px); }
   .code-empty { padding-left: 78px; }
-  /* arcs on: the tabs, Start over and Copy share one row; the tabs say which code it is */
-  .code-title-row:has(.code-tabs:not([hidden])) .code-title { display: none; }
+  /* arcs on: Run as, Clear run and Copy share one row */
+  .code-title-row:has(.run-as:not([hidden])) .code-title { display: none; }
   .code-tabs kbd { display: none; }
-  .code-tabs:not([hidden]) { margin-left: 0; }
-  .code-tabs:not([hidden]) ~ .quiet-btn { margin-left: auto; }
+  .run-as:not([hidden]) { margin-left: 0; }
+  .run-as:not([hidden]) ~ .clear-btn { margin-left: auto; }
 }
 @media (max-height: 700px) {
   .onboarding { padding: 12px 16px; }

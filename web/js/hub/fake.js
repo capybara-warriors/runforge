@@ -6,6 +6,7 @@
 // It still compiles every program first, so a program with a mistake in it fails
 // here just as it would on a real hub.
 
+import { moveTime } from "../core/lines.js";
 import { HubBase, compileForHub } from "./base.js";
 
 const encoder = new TextEncoder();
@@ -145,7 +146,9 @@ export class FakeHub extends HubBase {
   // it would on a robot at the speed last set.
   async _drive(program) {
     let speed = [350, 350]; // mm/s and deg/s, as the S command sets them
-    const took = (amount, per) => Math.min(1500, Math.max(100, (Math.abs(amount) / per) * 1000));
+    // A move takes as long as it would on a robot (the same sum the map uses to drive
+    // the robot along the line), and never no time at all.
+    const took = (stmt) => Math.max(60, moveTime(stmt, { mm: speed[0], deg: speed[1] }));
     let distance = 0;
     let heading = 0;
     const gear = { C: 1, D: 1 }; // motor turns per arm turn
@@ -167,12 +170,12 @@ export class FakeHub extends HubBase {
       const n2 = Number(cmd[2]) || 0;
       // The move takes a moment: longer for a bigger one.
       let ms = 100;
-      if (cmd[0] === "F") ms = took(n1, speed[0]);
-      else if (cmd[0] === "T") ms = took(n1, speed[1]);
-      else if (cmd[0] === "H") ms = took(nearest(n1, heading) - heading, speed[1]);
-      else if (cmd[0] === "R") ms = took((n1 * n2 * Math.PI) / 180, speed[0]);
-      else if (cmd[0] === "A") ms = took(Number(cmd[3]) || 0, Math.abs(n2) || 200);
-      else if (cmd[0] === "W") ms = Math.min(1500, Math.max(0, n1));
+      if (cmd[0] === "F") ms = took({ op: "straight", mm: n1 });
+      else if (cmd[0] === "T") ms = took({ op: "turn", deg: n1 });
+      else if (cmd[0] === "H") ms = took({ op: "turn", deg: nearest(n1, heading) - heading });
+      else if (cmd[0] === "R") ms = took({ op: "arc", radius: n1, angle: n2 });
+      else if (cmd[0] === "A") ms = took({ op: "motor", speed: Math.abs(n2) || 200, deg: Number(cmd[3]) || 0 });
+      else if (cmd[0] === "W") ms = Math.max(0, n1);
       else if (cmd[0] === "S" || cmd[0] === "X" || cmd[0] === "N") ms = 20; // (N starts the song: it can't be heard here)
       if (!(await this._pause(program, ms))) return;
       if (cmd[0] === "Q") {

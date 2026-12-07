@@ -395,8 +395,41 @@ describe("the arrow keys at a pause", () => {
     await session.restart();
     await until(session, atStart);
     assert.equal(session.setKind("arc"), true);
+    await run(session, () => session.step());
+    assert.ok(session.state.debug.cursor > 0 && session.state.debug.cursor < session.code("arc").length, "in the middle of an arcs run");
+    const m = hub.writes.length;
     await session.move("forward");
-    assert.match(session.state.message, /switch to Step code/);
+    assert.match(session.state.message, /middle of a Smooth arcs run/);
+    assert.equal(session.state.kind, "arc");
+    assert.deepEqual(since(hub, m), [], "nothing was sent");
+  });
+
+  test("an arrow key in the arcs view at the start or the end switches back to the steps and drives", async () => {
+    const { hub, session, storage } = await ready({ lines: THREE, config: { arcs: true } });
+    assert.equal(session.setKind("arc"), true);
+    assert.equal(JSON.parse(storage.getItem(PROGRAM_KEY)).kind, "arc", "the view is kept with the program");
+    assert.equal(makeSession({ storage, config: { arcs: true } }).state.kind, "arc", "and comes back after a reload");
+    assert.equal(makeSession({ storage }).code().length, THREE.length, "with arcs off it is the steps, whatever was kept");
+    // at the start: the move goes in before line 1 of the steps
+    await press(session, "forward");
+    assert.equal(session.state.kind, "steps");
+    assert.ok(session.switchedToSteps > 0);
+    assert.deepEqual(session.state.debug, { kind: "steps", status: "paused", cursor: 1, current: null, jogged: 1 });
+    assert.deepEqual(code(session), ["robot.straight(10)", ...THREE]);
+    assert.equal(JSON.parse(storage.getItem(PROGRAM_KEY)).kind, "steps");
+    // at the end of an arcs run: the move goes on the end of the steps
+    await session.restart();
+    await until(session, atStart);
+    assert.equal(session.setKind("arc"), true);
+    await run(session);
+    assert.equal(session.state.debug.status, "finished");
+    const n = hub.writes.length;
+    await press(session, "forward");
+    assert.equal(session.state.kind, "steps");
+    assert.deepEqual(since(hub, n), ["F 10"]);
+    assert.equal(code(session).length, THREE.length + 1, "merged into the last straight, or added after it");
+    assert.equal(session.state.debug.cursor, code(session).length, "the cursor is at the end of the steps");
+    check(session);
   });
 
   test("motor keys: left and right pick a motor, up and down turn it and write run_angle", async () => {
@@ -717,8 +750,8 @@ describe("Stop, Back to start, Start over", () => {
     await until(session, atStart);
     assert.deepEqual(code(session), []);
     assert.deepEqual(session.breaks(), []);
-    assert.deepEqual(JSON.parse(storage.getItem(PROGRAM_KEY)), { lines: [], breaks: { steps: [], arc: [] } });
-    assert.match(session.state.message, /Started over/);
+    assert.deepEqual(JSON.parse(storage.getItem(PROGRAM_KEY)), { lines: [], breaks: { steps: [], arc: [] }, kind: "steps" });
+    assert.match(session.state.message, /Cleared/);
     assert.equal(await session.go(), false);
     assert.match(session.state.message, /no code to run yet/);
   });

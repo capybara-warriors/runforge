@@ -1,5 +1,5 @@
 // The code panel: the centre of the screen, an old-school debugger for the one program.
-// A toolbar (Run / Continue, Step, Stop, Back to start), a line-number gutter (click it:
+// A toolbar (Run / Continue / Run again, Step, Stop, Back to start), a line-number gutter (click it:
 // a breakpoint), the line about to run (an arrow and a band), the lines that have run
 // (dim, with a tick), the line moving now (a stronger band) and an "end" row where the
 // arrow keys write their moves.
@@ -15,7 +15,11 @@ const isCode = (line) => line.trim() !== "" && !line.trim().startsWith("#");
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 const UNIT_WORDS = { mm: "millimetres", deg: "degrees", ms: "milliseconds", speed: "speed" };
 
-// actions: { go(), step(), stop(), restart(), copy(), startOver(), setTab(kind),
+// With arcs on in the settings, "Run as: Steps | Smooth arcs" picks how the same path is
+// run. The arcs view says what it is in one line (and warns when no spots are marked);
+// the steps view has a quiet "Mark a spot" button.
+//
+// actions: { go(), step(), stop(), restart(), copy(), clearRun(), setTab(kind), mark(),
 //            toggleBreak(i), numbers(i), setNumber(i, n, text), nudgeSize(unit),
 //            deleteLine(i), changed() }
 export class CodePanel {
@@ -29,10 +33,11 @@ export class CodePanel {
     this._key = "";
 
     this.title = h("h2", { class: "code-title" }, "The code");
-    this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Which code" });
-    this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Step code (s)", onclick: () => actions.setTab("steps") }, "Step code", h("kbd", {}, "s"));
-    this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Smooth arcs (a)", onclick: () => actions.setTab("arc") }, "Smooth arcs", h("kbd", {}, "a"));
+    this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Run as" });
+    this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Run as Steps: one move at a time, the code you drive and change (s)", onclick: () => actions.setTab("steps") }, "Steps", h("kbd", {}, "s"));
+    this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Run as Smooth arcs: the same path as one flowing drive (a)", onclick: () => actions.setTab("arc") }, "Smooth arcs", h("kbd", {}, "a"));
     this.tabs.append(this.stepsTab, this.arcTab);
+    this.runAs = h("div", { class: "run-as" }, h("span", { class: "run-as-label" }, "Run as:"), this.tabs);
 
     const tool = (action, iconName, label, key, onclick) =>
       h(
@@ -42,7 +47,17 @@ export class CodePanel {
         h("span", { class: "tool-label" }, label),
         h("kbd", {}, key),
       );
-    this.runBtn = tool("run", "play", "Run", "Enter", () => actions.go());
+    // Run: its words are "Run", "Continue" or (at the end) "Run again" with "from the
+    // launch spot" beside it.
+    this.runLabel = h("span", { class: "tool-label" }, "Run");
+    this.runSub = h("span", { class: "tool-sub", hidden: true });
+    this.runBtn = h(
+      "button",
+      { type: "button", class: "tool tool-run", "data-action": "run", "aria-keyshortcuts": "Enter", onclick: () => actions.go() },
+      icon("play", 20),
+      h("span", { class: "tool-words" }, this.runLabel, this.runSub),
+      h("kbd", {}, "Enter"),
+    );
     this.stepBtn = tool("step", "stepOver", "Step", "Space", () => actions.step());
     this.stepBtn.title = "Run one line, then wait (Space)";
     this.stopBtn = tool("stop", "stop", "Stop", "x", () => actions.stop());
@@ -50,16 +65,28 @@ export class CodePanel {
     this.restartBtn.title = "Back to the start: put the robot back on the launch spot (r)";
     this.copyBtn = tool("copy", "copy", "Copy", "c", () => actions.copy());
     this.copyBtn.title = "Copy the code (c)";
-    this.startOverBtn = h("button", { type: "button", class: "quiet-btn", "data-action": "start-over", title: "Start over: empty the code (n)", onclick: () => actions.startOver() }, "Start over", h("kbd", {}, "n"));
+    this.clearBtn = h("button", { type: "button", class: "clear-btn", "data-action": "clear-run", title: "Clear run: empty the code (n)", "aria-keyshortcuts": "n", onclick: () => actions.clearRun() }, icon("trash", 18), "Clear run", h("kbd", {}, "n"));
+    this.markBtn = h("button", { type: "button", class: "mark-btn", "data-action": "mark-spot", title: "Mark a must-hit spot where the robot is now: the smooth arcs pass through it (p)", "aria-keyshortcuts": "p", onclick: () => actions.mark() }, icon("pin", 16), "Mark a spot", h("kbd", {}, "p"));
     this.toolbar = h("div", { class: "code-toolbar", role: "toolbar", "aria-label": "Run the code" }, this.runBtn, this.stepBtn, this.stopBtn, this.restartBtn);
 
-    this.status = h("div", { class: "code-status", "aria-live": "polite" });
+    // The arcs view: what it is, and a warning when no spots are marked.
+    this.arcNote = h("div", { class: "code-note", "data-value": "arc-note" }, "Smooth arcs: the same path as one flowing drive. To change the path, switch to Steps (s).");
+    this.arcWarn = h(
+      "div",
+      { class: "code-warn", "data-value": "arc-warn", role: "note" },
+      icon("warn", 18),
+      h("span", {}, "No spots marked, so this is one curve from start to end and it cuts the corners. In Steps, press p where the robot must pass."),
+    );
+    this.status = h("span", { class: "code-status", "aria-live": "polite" });
+    this.statusRow = h("div", { class: "code-status-row" }, this.status, this.markBtn);
     this.list = h("ol", { class: "code-lines", "aria-label": "Code" });
     this.empty = h("p", { class: "code-empty" });
     this.scroll = h("div", { class: "code-scroll" }, this.list, this.empty);
     root.append(
-      h("div", { class: "code-head" }, h("div", { class: "code-title-row" }, this.title, this.tabs, this.startOverBtn, this.copyBtn), this.toolbar),
-      this.status,
+      h("div", { class: "code-head" }, h("div", { class: "code-title-row" }, this.title, this.runAs, this.clearBtn, this.copyBtn), this.toolbar),
+      this.arcNote,
+      this.arcWarn,
+      this.statusRow,
       this.scroll,
     );
   }
@@ -252,8 +279,11 @@ export class CodePanel {
   // ------------------------------------------------------------ drawing
 
   // view: { lines, kind, arcs, debug: {cursor, current, status, jogged} | null, breaks: [i],
-  //         editable, moving, status, empty, run: {label, title, enabled}, canStep,
-  //         canStop, canRestart, canCopy, canStartOver }
+  //         editable, moving, status, empty, run: {label, sub, title, enabled}, atEnd, canStep,
+  //         canStop, canRestart, canCopy, canClear, mark: null | {enabled}, arcWarn,
+  //         flash: null | {lines: Set, nums: Map(i -> Set(n)), until} }
+  //   atEnd: the cursor is past the last line: Run again is the one main button.
+  //   flash: lines (and numbers in them) an arrow key just added or changed.
   render(view, { scrollToSel = false } = {}) {
     if (this.view && this.view.kind !== view.kind) {
       this.sel = null; // the two codes don't share line numbers
@@ -265,25 +295,34 @@ export class CodePanel {
     if (this.field && this.field.i >= n) this._close(false);
     if (this.sel !== null && this.sel >= n) this.sel = n ? n - 1 : null;
 
-    show(this.tabs, view.arcs);
+    show(this.runAs, view.arcs);
+    show(this.arcNote, view.kind === "arc");
+    show(this.arcWarn, view.kind === "arc" && Boolean(view.arcWarn));
+    show(this.markBtn, Boolean(view.mark));
+    this.markBtn.disabled = !view.mark?.enabled;
     this.stepsTab.setAttribute("aria-selected", String(view.kind === "steps"));
     this.arcTab.setAttribute("aria-selected", String(view.kind === "arc"));
     this.root.dataset.status = view.debug ? view.debug.status : "start";
     this.root.dataset.kind = view.kind;
 
     // toolbar
-    setText(this.runBtn.querySelector(".tool-label"), view.run.label);
+    setText(this.runLabel, view.run.label);
+    setText(this.runSub, view.run.sub || "");
+    show(this.runSub, Boolean(view.run.sub));
     this.runBtn.title = `${view.run.title} (Enter)`;
     this.runBtn.disabled = !view.run.enabled;
+    this.runBtn.classList.toggle("primary", Boolean(view.run.enabled));
     this.stepBtn.disabled = !view.canStep;
+    this.stepBtn.classList.toggle("quiet", Boolean(view.atEnd)); // still there, but Run again is the thing to press
     this.stopBtn.disabled = !view.canStop;
     this.stopBtn.classList.toggle("armed", Boolean(view.canStop));
     this.stopBtn.title = view.canStop ? "Stop the robot now (x)" : "Stop the robot now (x): nothing is moving";
     this.restartBtn.disabled = !view.canRestart;
     this.copyBtn.disabled = !view.canCopy;
-    this.startOverBtn.disabled = !view.canStartOver;
+    this.clearBtn.disabled = !view.canClear;
     setText(this.status, view.status || "");
     show(this.status, Boolean(view.status));
+    show(this.statusRow, Boolean(view.status) || Boolean(view.mark));
 
     // With no program on the hub the code is drawn as at the start: cursor on line 1.
     const debug = view.debug;
@@ -298,6 +337,7 @@ export class CodePanel {
 
     // classes that change without a rebuild
     const breaks = new Set(view.breaks || []);
+    const flash = view.flash && Date.now() < view.flash.until && !reducedMotion() ? view.flash : null;
     let scrollTo = null;
     for (const li of this.list.children) {
       if (!li.dataset.line) continue;
@@ -312,6 +352,10 @@ export class CodePanel {
       li.classList.toggle("cursor", here);
       li.classList.toggle("current", current);
       li.classList.toggle("sel", !isEnd && this.sel === i);
+      const flashing = Boolean(flash) && !isEnd && flash.lines.has(i);
+      li.classList.toggle("jog-flash", flashing);
+      const nums = flashing && flash.nums.get(i);
+      for (const tok of li.querySelectorAll(".num-tok")) tok.classList.toggle("num-flash", Boolean(nums) && nums.has(Number(tok.dataset.n)));
       const gutter = li.querySelector(".gutter");
       if (gutter && !isEnd) gutter.setAttribute("aria-pressed", String(breaks.has(i)));
       if (current || here) scrollTo = li;
