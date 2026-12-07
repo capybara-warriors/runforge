@@ -83,6 +83,7 @@ G C 12,28/12,20                      gears on motor C, picked in the app (G C - 
 W 500                                wait(500)
 S 350 350                            (speeds: run speed for code lines, a calmer one for the arrow keys)
 X                                    (let go of the wheels, when the code has finished)
+N                                    (start the song: see "The song")
 Q                                    (quit)
 ```
 
@@ -193,6 +194,23 @@ await session.restart()            // back to the start
 - A line the hub couldn't do (`ERR`, or a `run_angle` on a motor that isn't plugged in) pauses the run with that line still next.
 - `stop()` and `restart()` both end the program on the hub, as does the hub's own button: `state.debug` is `null`, `phase` is `ready`, and the message says to put the robot back on the launch spot. `stop()` is for a robot that is moving (`canStop()`); at a pause it only says to use Back to start.
 - `state.attach` is the gears on the attachment motors right now: none when the program starts, then whatever a `set_gears` line or `putOn()` (at a pause) put on.
+
+## The song (`js/core/songs.js`)
+
+Just for fun: the robot plays a short tune when a Run starts from the launch spot. Never on Step, Continue or an arrow key, and never in the first-run setup.
+
+```js
+SONGS                           // name -> { notes, tempo }: notes in Pybricks' own format ("C4/4", "F#4/8.", "R/4")
+tones(notes, tempo)             // [[hz, ms sounding, ms silent], ...], hz 0 = a rest: for the hub program and the browser preview
+seconds(song)                   // how long it lasts
+session.state.song              // { choice: "random" | "off" | a name, inCode, name: the one in the hub program now | null }
+session.setSong({ choice, inCode })   // kept in the browser (runforge.song.v1), not in the setup
+session.songForCode()           // { name, notes, tempo } | null: the last argument of movesText / completeProgram / starterKit
+```
+
+The song is built into the hub program when it is sent (`SONG = [(hz, on, off), ...]`), so starting it is the one short command `N`; a new choice is heard from the next time the program is sent. On the hub, while notes are left, a drive move is started with `wait=False` and the notes are played until `robot.done()`; Pybricks' own `wait=True` is that same check, and `then=Stop.HOLD` is passed either way, so the move is the same. A note is a blocking `beep`, so the next line can start up to one note late while the song plays. With no song playing every move is the plain blocking call. Stop ends the program, and the song with it.
+
+In the copied code the song is off unless the team asks: then the notes are a list and one `play_notes()` line in front of the moves, which plays first and adds its length to the run. No `async` or `multitask` code is generated for it.
 
 ## The setup (`js/core/config.js`)
 

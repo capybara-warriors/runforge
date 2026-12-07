@@ -15,6 +15,7 @@ import { defaults, loadProgram, saveProgram } from "./config.js";
 import { displayLine, isCodeLine, lineNumbers, mergeLines, movesFromLines, parseLine, setLineNumber, wireCommand } from "./lines.js";
 import { pyRound } from "./path_math.js";
 import { JOG_SPEED, RUN_SPEED, debugProgram } from "./programs.js";
+import { loadSong, pickSong, saveSong } from "./songs.js";
 
 export { JOG_SPEED };
 
@@ -55,7 +56,7 @@ const NO_GEARS = () => ({ C: null, D: null });
 const gearsOf = (attach) => [attach.D ? attach.D.gears : null, attach.C ? attach.C.gears : null]; // left, right
 const gearsWire = (gears) => (gears ? trains(gears).map((t) => t.join(",")).join("/") : "-");
 // A speed change, new gears or letting go of the wheels moves nothing: only real moves count.
-const moves = (word) => Boolean(word) && !["S", "X", "G", "GG"].includes(word);
+const moves = (word) => Boolean(word) && !["S", "X", "G", "GG", "N"].includes(word);
 
 // "# spot 1", "# spot 2: bridge": numbered down the whole program, whatever order they were marked in.
 function numberSpots(lines) {
@@ -95,6 +96,9 @@ export class Session {
       attach: NO_GEARS(), // the gears on the attachment motors right now
       jog: { moves: [], pose: [0, 0, 0], trail: [[0, 0]], busy: false, waiting: 0 },
       kind: "steps",
+      // The song a run starts with: choice = "random" | "off" | a name, inCode = put it
+      // in the copied code, name = the one built into the hub program right now.
+      song: { ...loadSong(storage), name: null },
       debug: null, // see "The session" in web/DESIGN.md
       errors: [],
     };
@@ -301,6 +305,26 @@ export class Session {
     this._save();
     if (!this._end("startover") && this._connected()) this._say("READY", this._startMessage("startover"));
     this._changed();
+  }
+
+  // ---------------------------------------------------------------- the song
+
+  // change = { choice } and / or { inCode }. A new choice is heard from the next time
+  // the robot is got ready (the song is built into the hub program).
+  setSong(change) {
+    const song = this.state.song;
+    if (change.choice !== undefined) song.choice = loadSong({ getItem: () => JSON.stringify({ choice: change.choice }) }).choice;
+    if (change.inCode !== undefined) song.inCode = Boolean(change.inCode);
+    if (this.storage) saveSong(this.storage, song);
+    this._changed();
+  }
+
+  // The song for the copied code: { name, notes, tempo }, or null when it stays out.
+  // "Random" means the one the robot played last (or one picked now).
+  songForCode() {
+    const song = this.state.song;
+    if (!song.inCode || song.choice === "off") return null;
+    return pickSong(song.choice === "random" && song.name ? song.name : song.choice);
   }
 
   // ---------------------------------------------------------------- the connection
@@ -644,7 +668,7 @@ export class Session {
       const cmd = this._jog.queue.shift();
       this._syncJog();
       if (cmd[0] === "UNDO") this.undo();
-      else this._send(cmd);
+      else this._send(cmd, cmd.kind || null);
     }
   }
 
@@ -652,8 +676,9 @@ export class Session {
     if (this._jog.busy) {
       // Holding a key repeats it: keep at most one of each move waiting, so the robot
       // stops soon after you let go instead of working through a backlog. Gear changes
-      // always wait their turn.
-      if (!["F", "T", "A"].includes(cmd[0]) || !this._jog.queue.some((q) => sameCmd(q, cmd))) this._jog.queue.push(cmd);
+      // always wait their turn, and so does a code line (kind "L").
+      if (kind) this._jog.queue.push(Object.assign([...cmd], { kind }));
+      else if (!["F", "T", "A"].includes(cmd[0]) || !this._jog.queue.some((q) => sameCmd(q, cmd))) this._jog.queue.push(cmd);
       this._syncJog();
       return;
     }
@@ -946,10 +971,15 @@ export class Session {
     this._loading = true;
     this._loadUntil = until;
     this._cancel = null;
-    if (this.state.debug) this._dbgEnding = "quiet"; // the old program ending isn't news
+    if (this.state.debug) {
+      this._dbgEnding = "quiet"; // the old program ending isn't news
+      Object.assign(this.state.debug, { status: "starting", cursor: 0, current: null, jogged: 0 }); // the old run is over already
+    }
     this.state.phase = "uploading";
     this._say("UPLOADING", "Getting the robot ready... hands off until the light is green.");
-    const ok = await this._start(debugProgram(this.config), "debug", () => {
+    const song = pickSong(this.state.song.choice);
+    const ok = await this._start(debugProgram(this.config, song), "debug", () => {
+      this.state.song.name = song ? song.name : null;
       this._dbgEnding = null;
       this.state.debug = { kind, status: "starting", cursor: 0, current: null, jogged: 0 };
       this._dbg = { until: this._loadUntil, speed: "run", stmt: null, lineWaiting: false, err: null, jogging: null };
@@ -977,7 +1007,13 @@ export class Session {
       this._dbg.until = "end";
       return this._pause();
     }
+    if (until === "end") this._sing();
     this._debugNext(until === "step");
+  }
+
+  // A Run from the launch spot starts with the song (if there is one in the program).
+  _sing() {
+    if (this.state.song.name) this._send(["N"]);
   }
 
   // Send the next line, or pause, or finish. skipBreak = this line was asked for (a Step,
@@ -1123,6 +1159,7 @@ export class Session {
       this._send(["GG", ...gearsOf(want).map(gearsWire)]);
     }
     this._dbg.until = until;
+    if (until === "end" && this.state.debug.cursor === 0) this._sing();
     this._debugNext(true);
     return true;
   }

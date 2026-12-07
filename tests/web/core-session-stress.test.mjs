@@ -52,7 +52,7 @@ async function hunt({ delayScale, rounds, seed, deadline }) {
   // a fresh page on the same browser storage
   async function open() {
     if (session) errors.push(...session.state.errors);
-    session = new Session({ config: defaults(), storage });
+    session = new Session({ config: defaults(), storage }); // (the song is random here: its N command is part of the walk)
     s = session.state;
     session.on("change", () => {
       const m = /\bline (\d+)/i.exec(s.message);

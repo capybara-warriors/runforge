@@ -120,10 +120,11 @@ test("debug program: every command of the protocol, and the line it stands for",
   const src = debugProgram(CONFIGS.default);
   const handler = src.slice(src.indexOf("def do(cmd):"), src.indexOf('print("DEBUG READY")'));
   const commands = {
-    F: "robot.straight(float(cmd[1]))",
-    T: "robot.turn(float(cmd[1]))",
-    H: "robot.turn(int(cmd[1]), absolute=True)",
-    R: "robot.arc(radius=int(cmd[1]), angle=int(cmd[2]))",
+    F: "drive(lambda w: robot.straight(float(cmd[1]), wait=w))",
+    T: "drive(lambda w: robot.turn(float(cmd[1]), wait=w))",
+    H: "drive(lambda w: robot.turn(int(cmd[1]), absolute=True, wait=w))",
+    R: "drive(lambda w: robot.arc(radius=int(cmd[1]), angle=int(cmd[2]), wait=w))",
+    N: "song[:] = SONG",
     A: "spin(cmd[1], int(cmd[2]), float(cmd[3]))",
     GG: "_set_gears(gears_from(cmd[1]), gears_from(cmd[2]))",
     G: "gear(cmd[1], gears_from(cmd[2]))",

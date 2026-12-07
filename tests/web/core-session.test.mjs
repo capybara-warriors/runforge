@@ -110,8 +110,10 @@ const check = (session) => {
   assert.deepEqual(session.state.errors, []);
 };
 
-function makeSession({ lines = null, breaks = [], storage = new MemoryStorage(), config = {} } = {}) {
+// (No song unless a test asks for one: the song's N command would be in every list of hub writes.)
+function makeSession({ lines = null, breaks = [], storage = new MemoryStorage(), config = {}, song = "off" } = {}) {
   if (lines) storage.setItem(PROGRAM_KEY, JSON.stringify({ lines, breaks: { steps: breaks, arc: [] } }));
+  if (storage.getItem("runforge.song.v1") === null) storage.setItem("runforge.song.v1", JSON.stringify({ choice: song }));
   return watched(new Session({ config: { ...defaults(), ...config }, storage }));
 }
 

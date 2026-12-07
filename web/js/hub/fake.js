@@ -173,7 +173,7 @@ export class FakeHub extends HubBase {
       else if (cmd[0] === "R") ms = took((n1 * n2 * Math.PI) / 180, speed[0]);
       else if (cmd[0] === "A") ms = took(Number(cmd[3]) || 0, Math.abs(n2) || 200);
       else if (cmd[0] === "W") ms = Math.min(1500, Math.max(0, n1));
-      else if (cmd[0] === "S" || cmd[0] === "X") ms = 20;
+      else if (cmd[0] === "S" || cmd[0] === "X" || cmd[0] === "N") ms = 20; // (N starts the song: it can't be heard here)
       if (!(await this._pause(program, ms))) return;
       if (cmd[0] === "Q") {
         this._say(program, "DONE");

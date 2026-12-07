@@ -25,6 +25,7 @@ import { MapView, poseText } from "./map.js";
 import { Onboarding, connectHelp } from "./onboarding.js";
 import { miniPixels, pixelCanvas, spritePixels, titlePixels } from "./pixelart.js";
 import { openSettings } from "./settings.js";
+import { openSong } from "./song.js";
 
 // ---------------------------------------------------------------- mode, hub, storage
 
@@ -129,6 +130,7 @@ const menu = h(
   "div",
   { class: "menu", role: "menu", hidden: true },
   h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": "disconnect", onclick: () => (toggleMenu(false), session.disconnect()) }, "Disconnect the hub"),
+  h("button", { type: "button", role: "menuitem", class: "menu-item", "data-action": "song", onclick: () => (toggleMenu(false), openSong(session)) }, "Song"),
   DEMO && h("a", { role: "menuitem", class: "menu-item", href: "./" }, "Leave the demo"),
 );
 function toggleMenu(open = menu.hidden) {

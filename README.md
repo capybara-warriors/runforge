@@ -10,7 +10,7 @@ It was built for the Capybara Warriors' FIRST LEGO League season, and they're sh
 
 You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
 
-1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. RunForge wiggles each motor and asks what moved (the left wheel, rolling forward?), so there are no ports to look up. An optional calibration drive measures your wheels. The setup is saved in the browser; **Export** it from the settings to share one file with the rest of the team.
+1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. Give the robot a name. RunForge wiggles each motor and asks what moved (the left wheel, rolling forward?), so there are no ports to look up, and it shows you the port letter it found. Two short calibration drives measure your wheels (you can skip them and do them later). Then say which attachments are on the robot and pick their gears from a list of LEGO gear sizes. The last screen lists everything RunForge now knows about your robot in plain words. It is always there under **Robot setup**: change one part when the robot changes, save the setup to a file to share with the rest of the team, or set up a different robot.
 2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it, and every move appears in the code panel as you make it: a few `straight()` and `turn()` lines. Pick how far each press goes with the step sizes (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
 3. **Run it.** Put the robot back on the launch spot and press Enter. The code panel works like a debugger:
    - **Run** (Enter) drives the code from the launch spot. **Step** (Space) drives one line and pauses.
@@ -42,6 +42,8 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
 | `c` | copy the code |
 
 The code is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()` and `wait()` lines, and notes. The app comes in dark and light (it follows your computer; the settings can fix one).
+
+**A song, just for fun.** The robot plays a short tune when a run starts from the launch spot. Pick one, leave it on random or turn it off under **Song** in the menu; it stays out of the code you copy unless you ask for it.
 
 **Try it without a robot:** press "Try it without a robot" on the first screen, or open [capybara-warriors.github.io/runforge/?demo](https://capybara-warriors.github.io/runforge/?demo).
 
@@ -131,6 +133,8 @@ Run `runforge` (or double-click `runforge.exe`) with the hub on and blinking blu
 | `x` · `q` | stop · quit (every attempt's code is printed when you quit) |
 
 When you quit, every attempt's code is printed in the terminal. Paste whichever one repeated into your mission program.
+
+**A song, just for fun.** The robot plays a short tune when a run starts from the launch spot. Pick one, leave it on random or turn it off under **Song** in the menu; it stays out of the code you copy unless you ask for it.
 
 **Try it without a robot:** `runforge --replay` drives a pretend robot. **Showing off:** `runforge --demo` adds bigger steps and faster speeds.
 

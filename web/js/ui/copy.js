@@ -3,6 +3,7 @@
 
 import { INTERNAL_NAMES } from "../core/codegen.js";
 import { STARTER_NAMES, completeProgram, movesText, starterKit } from "../core/programs.js";
+import { seconds } from "../core/songs.js";
 import { openDialog } from "./dialogs.js";
 import { download, h, icon } from "./dom.js";
 
@@ -53,6 +54,8 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
   let current = option;
   let currentKind = kind === "arc" && config.arcs ? "arc" : "steps";
   let file = "run_A.py";
+  // Asked once, so all three outputs have the same song (Random can pick a new one).
+  const song = session.songForCode();
 
   const status = h("p", { class: "copy-status", role: "status", "aria-live": "polite" });
   const optionBar = h("div", { class: "segmented copy-options", role: "tablist", "aria-label": "What to copy" });
@@ -65,9 +68,9 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
   const allBtn = h("button", { type: "button", class: "btn", "data-action": "download-all" }, icon("download"), "Download all three");
 
   const text = () => {
-    if (current === "moves") return movesText(session.code(currentKind));
-    if (current === "complete") return completeProgram(config, session.code(currentKind, INTERNAL_NAMES));
-    return starterKit(config, session.code(currentKind, STARTER_NAMES))[file];
+    if (current === "moves") return movesText(session.code(currentKind), song);
+    if (current === "complete") return completeProgram(config, session.code(currentKind, INTERNAL_NAMES), song);
+    return starterKit(config, session.code(currentKind, STARTER_NAMES), song)[file];
   };
 
   const render = () => {
@@ -120,7 +123,7 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
   });
   downloadBtn.addEventListener("click", () => download(file, text(), "text/x-python"));
   allBtn.addEventListener("click", async () => {
-    const files = starterKit(config, session.code(currentKind, STARTER_NAMES));
+    const files = starterKit(config, session.code(currentKind, STARTER_NAMES), song);
     for (const [name, body] of Object.entries(files)) {
       download(name, body, "text/x-python");
       await new Promise((r) => setTimeout(r, 300)); // browsers drop downloads fired all at once
@@ -137,6 +140,7 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
       blurb,
       fileBar,
       preview,
+      song && h("p", { class: "hint copy-song", "data-value": "copy-song" }, `The song ${song.name} plays first (about ${seconds(song)} seconds). To leave it out, untick it in More, Song.`),
       h("div", { class: "dialog-actions" }, status, allBtn, downloadBtn, copyBtn),
     ],
   });

@@ -11,6 +11,7 @@
 //   starterKit()      bot.py + main.py + run_A.py: a hub-button menu of runs
 
 import { INTERNAL_NAMES } from "./codegen.js";
+import { songLines, tones } from "./songs.js";
 
 // The arrow keys drive at one calm speed, fast enough not to be boring and slow enough
 // to stop where you want. Code lines drive at mission speed, the way a real run does.
@@ -137,7 +138,7 @@ def commands():
     while True:
         b = read_input_byte()
         if b is None:
-            wait(5)
+            idle()
         elif b != 10:
             line += chr(b)
         else:
@@ -161,13 +162,47 @@ def commands():
 //   GG 12,36 - = set_gears(left=[12, 36])  (left, then right)  W 500 = wait(500)
 //   S 350 350 = speeds (run speed for code lines, a calmer one for the arrow keys)
 //   X = let go of the wheels     G C 12,36 = gears on one motor     Q = quit
+//   N = start the song (just for fun). song = { notes, tempo } or null; it is built
+//   into the program, so N is one short command. While it plays, a drive move is
+//   started without waiting and the notes are played until robot.done(): the same
+//   move, with the same hold at the end (Pybricks' own wait is that same loop). With
+//   no song playing, every move is the plain blocking call.
 // A command that fails prints ERR and the reason, then AT as usual, so one bad line
 // doesn't end the program.
 export const RUN_SPEED = Object.freeze({ mm: 350, deg: 350 }); // the same numbers as RUN_SETTINGS
 
-export function debugProgram(config) {
+export function debugProgram(config, song = null) {
+  const notes = song ? tones(song.notes, song.tempo).map((t) => `(${t.join(", ")})`).join(", ") : "";
   return `# runforge:debug
 ${setupCode(config)}
+
+SONG = [${notes}]  # (hz, ms sounding, ms silent) for each note; hz 0 = a rest
+song = []  # the notes still to play
+
+
+def idle():
+    # Nothing to do for a moment: play the next note of the song, if one is playing.
+    if song:
+        hz, on, off = song.pop(0)
+        if hz:
+            hub.speaker.beep(hz, on)
+        else:
+            wait(on)
+        wait(off)
+    else:
+        wait(5)
+
+
+def drive(start):
+    # start(wait) begins a drive move. While the song plays, don't wait inside it:
+    # keep the notes coming until the move is done.
+    if song:
+        start(False)
+        while not robot.done():
+            idle()
+    else:
+        start(True)
+
 
 ${GYRO_WAIT}speed(${RUN_SPEED.mm}, ${RUN_SPEED.deg})
 
@@ -182,13 +217,15 @@ def gears_from(text):
 
 def do(cmd):
     if cmd[0] == "F":
-        robot.straight(float(cmd[1]))
+        drive(lambda w: robot.straight(float(cmd[1]), wait=w))
     elif cmd[0] == "T":
-        robot.turn(float(cmd[1]))
+        drive(lambda w: robot.turn(float(cmd[1]), wait=w))
     elif cmd[0] == "H":
-        robot.turn(int(cmd[1]), absolute=True)
+        drive(lambda w: robot.turn(int(cmd[1]), absolute=True, wait=w))
     elif cmd[0] == "R":
-        robot.arc(radius=int(cmd[1]), angle=int(cmd[2]))
+        drive(lambda w: robot.arc(radius=int(cmd[1]), angle=int(cmd[2]), wait=w))
+    elif cmd[0] == "N":
+        song[:] = SONG
     elif cmd[0] == "A":
         spin(cmd[1], int(cmd[2]), float(cmd[3]))
     elif cmd[0] == "GG":
@@ -332,8 +369,10 @@ print("DONE")
 
 // Just the moves, for pasting into a program that already sets the robot up. lines are
 // rendered with the setup's own names.
-export function movesText(lines) {
-  return lines.length ? lines.join("\n") + "\n" : "";
+// song = { name, notes, tempo } to put the song in front of the moves, or null.
+export function movesText(lines, song = null) {
+  const all = [...(song ? [...songLines(song, "hub"), ""] : []), ...lines];
+  return all.length ? all.join("\n") + "\n" : "";
 }
 
 // Which attachment motors a program needs: the configured ones, plus any the moves use
@@ -362,7 +401,7 @@ const missingNote = (side, port, indent = "") =>
 
 // One file that runs as pasted into Pybricks Code: the robot from the setup, the gyro
 // wait, the moves, then letting go of the motors. lines are rendered with INTERNAL_NAMES.
-export function completeProgram(config, lines) {
+export function completeProgram(config, lines, song = null) {
   const names = INTERNAL_NAMES;
   const arms = armsFor(config, lines, names);
   const { drive } = config;
@@ -418,6 +457,7 @@ robot.reset()  # heading 0 = the way the robot faces now, on the launch spot
 hub.light.on(Color.GREEN)
 
 `;
+  if (song) out += songLines(song, "hub").join("\n") + "\n\n";
   out += lines.map(oneLine).join("\n") + (lines.length ? "\n" : "");
   out += "\n# Done: let go of the motors.\nrobot.stop()\n";
   for (const a of arms) out += `${names[a.key]}.stop()\n`;
@@ -426,7 +466,7 @@ hub.light.on(Color.GREEN)
 
 // A small multi-file program: bot.py holds the hardware, main.py is a menu on the hub's
 // buttons, run_A.py is one run. lines are rendered with STARTER_NAMES.
-export function starterKit(config, lines) {
+export function starterKit(config, lines, song = null) {
   const arms = armsFor(config, lines, STARTER_NAMES);
   const { drive } = config;
   const armConst = (side) => (side === "left" ? "LEFT_ARM" : "RIGHT_ARM");
@@ -529,7 +569,8 @@ while True:
     bot.end_run()
     next_up = (letters.index(choice) + 1) % len(letters)
 `;
-  const body = lines.length ? lines.map((line) => "    " + oneLine(line)).join("\n") : "    pass  # the moves go here";
+  const tune = song ? [...songLines(song, "bot.hub"), ""] : [];
+  const body = lines.length || song ? [...tune, ...lines.map(oneLine)].map((line) => (line ? "    " + line : "")).join("\n") : "    pass  # the moves go here";
   const usesWait = lines.some((line) => /^wait\(/.test(line.trim()));
   const run = `# run_A.py: one run, made with RunForge. main.py calls run_A(bot) when you pick A.
 # bot.robot drives, bot.left_arm and bot.right_arm are the attachment motors.

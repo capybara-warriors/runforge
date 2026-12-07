@@ -92,6 +92,7 @@ const ICONS = {
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5",
   battery: "M3 7h15v10H3zM21 10v4",
   robot: "M5 8h14v11H5zM9 4h6v4H9zM9 13h.01M15 13h.01",
+  speaker: "M4 9h4l5-4v14l-5-4H4zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11",
 };
 
 export function icon(name, size = 24) {

@@ -107,6 +107,26 @@ function answerFor(text) {
 
 try {
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
+  // Count the song previews' sound: a wrapped AudioContext notes every oscillator made
+  // and every one let go of (a preview stopped by hand or by the dialog closing).
+  await context.addInitScript(() => {
+    const Real = window.AudioContext;
+    if (!Real) return;
+    const log = (window.__audio = { contexts: 0, oscillators: 0, released: 0 });
+    window.AudioContext = class extends Real {
+      constructor(...args) {
+        super(...args);
+        log.contexts += 1;
+      }
+      createOscillator() {
+        const osc = super.createOscillator();
+        log.oscillators += 1;
+        const disconnect = osc.disconnect.bind(osc);
+        osc.disconnect = (...args) => ((log.released += 1), disconnect(...args));
+        return osc;
+      }
+    };
+  });
   page = await context.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));
   page.on("console", (m) => m.type() === "error" && pageErrors.push(m.text()));
@@ -326,6 +346,90 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForSelector("dialog[open]", { state: "detached" });
   assert.equal(await page.$$eval("[data-action=copy], [data-action=run]", (els) => els.length), 2, "one Copy and one Run on the screen");
+
+  // ------------------------------------------------------------ the song
+  const openSongDialog = async () => {
+    await page.click("[data-action=menu]");
+    await page.click("[data-action=song]");
+    await page.waitForSelector("dialog.song-dialog[open]");
+  };
+  const songSaved = () => page.evaluate(() => JSON.parse(localStorage.getItem("runforge.song.v1") || "null"));
+  // Wait for the dialog to be gone, not just shut: until its close event removes it, the
+  // focus can still be on its checkbox, and keys typed into a box don't reach the app.
+  const closeDialog = async () => {
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("dialog", { state: "detached" });
+  };
+  await openSongDialog();
+  assert.equal(await page.textContent("dialog.song-dialog h2"), "Song");
+  assert.equal(await page.$eval("[data-song-choice]:checked", (el) => el.value), "random");
+  assert.equal(await page.isChecked("[data-field=song-in-code]"), false);
+  const onRobot = await state("s.state.song.name");
+  assert.ok(onRobot, "the Run from the end put a song in the hub program");
+  assert.equal(await page.textContent("[data-value=song-now]"), `This time: ${onRobot}`);
+  assert.match(await page.textContent("[data-value=song-cost]"), /adds about \d+(\.\d)? seconds to the run/);
+  ok(`More > Song: Random is chosen and not in the code; this time it's ${onRobot}, the cost line shows the seconds`);
+
+  await page.click("[data-action=song-preview][data-song=Tetris]");
+  assert.equal(await page.evaluate(() => window.__audio.contexts), 1, "an AudioContext on the first press");
+  assert.equal(await page.evaluate(() => window.__audio.oscillators), 1);
+  await page.waitForSelector("[data-song=Tetris].playing");
+  await shot("12a-song-preview");
+  await page.click("[data-action=song-preview][data-song=Tetris]");
+  await page.waitForSelector("[data-song=Tetris]:not(.playing)");
+  assert.equal(await page.evaluate(() => window.__audio.released), 1, "a second press stops it");
+  await page.click("[data-action=song-preview][data-song=Tetris]");
+  await page.click("[data-action=song-preview][data-song='Ode to Joy']");
+  await page.waitForSelector("[data-song=Tetris]:not(.playing)");
+  await page.waitForSelector("[data-song='Ode to Joy'].playing");
+  assert.deepEqual(await page.evaluate(() => window.__audio), { contexts: 1, oscillators: 3, released: 2 }, "picking another preview stops the first, one AudioContext");
+
+  await page.click("[data-song-choice='Charge!']");
+  assert.deepEqual(await songSaved(), { choice: "Charge!", inCode: false });
+  assert.ok(await page.isHidden("[data-value=song-now]"));
+  await page.click("dialog.song-dialog .switch-row");
+  assert.deepEqual(await songSaved(), { choice: "Charge!", inCode: true });
+  const charge = await page.evaluate(async () => {
+    const m = await import("./js/core/songs.js");
+    return m.seconds(m.SONGS["Charge!"]);
+  });
+  assert.match(await page.textContent("[data-value=song-cost]"), new RegExp(`adds about ${String(charge).replace(".", "\\.")} seconds`));
+  await shot("12b-song");
+  await page.click("[data-action=song-preview][data-song='Charge!']");
+  await page.waitForSelector("[data-song='Charge!'].playing");
+  await page.waitForSelector("[data-song='Charge!']:not(.playing)", { timeout: 8000 }); // it ends by itself
+  await page.click("[data-action=song-preview][data-song='Hall of the Mountain King']");
+  await page.waitForSelector("[data-song='Hall of the Mountain King'].playing");
+  await closeDialog();
+  const sound = await page.evaluate(() => window.__audio);
+  assert.equal(sound.released, sound.oscillators, "closing the dialog stops the preview");
+  ok(`previews start and stop (a second press, another song, closing); Charge! with "Put the song in my code" is saved, ${charge} seconds`);
+
+  const copyOutputs = async () => {
+    await page.keyboard.press("c");
+    await page.waitForSelector("dialog.copy-dialog[open]");
+    const out = {};
+    for (const option of ["moves", "complete", "starter"]) {
+      await page.click(`[data-option=${option}]`);
+      if (option === "starter") await page.click("[data-file='run_A.py']");
+      out[option] = await page.textContent(".code-preview");
+    }
+    out.note = (await page.$("[data-value=copy-song]")) ? await page.textContent("[data-value=copy-song]") : null;
+    return out;
+  };
+  let outputs = await copyOutputs();
+  for (const option of ["moves", "complete", "starter"]) assert.match(outputs[option], /speaker\.play_notes\(song, tempo=160\)/, option);
+  assert.match(outputs.note, /Charge![\s\S]*untick/);
+  await shot("12c-copy-song");
+  await closeDialog();
+  await openSongDialog();
+  await page.click("dialog.song-dialog .switch-row");
+  await closeDialog();
+  outputs = await copyOutputs();
+  for (const option of ["moves", "complete", "starter"]) assert.doesNotMatch(outputs[option], /play_notes/, option);
+  assert.equal(outputs.note, null);
+  await closeDialog();
+  ok("the copy outputs have speaker.play_notes( with the box ticked (and say how to leave it out), and not without");
 
   // ------------------------------------------------------------ Back to start resets the map
   await page.keyboard.press("r");
@@ -557,6 +661,15 @@ try {
   await shownIs(program);
   await bannerSays("CONNECT");
   ok("after a reload the setup and the program are still there");
+  assert.deepEqual(await state("({ choice: s.state.song.choice, inCode: s.state.song.inCode })"), { choice: "Charge!", inCode: false });
+  await openSongDialog();
+  assert.equal(await page.$eval("[data-song-choice]:checked", (el) => el.value), "Charge!");
+  await page.click("[data-song-choice=off]");
+  assert.deepEqual(await songSaved(), { choice: "off", inCode: false });
+  assert.match(await page.textContent("[data-value=song-cost]"), /no song/);
+  await closeDialog();
+  assert.equal(await state("s.songForCode()"), null);
+  ok("the song choice is still Charge! after a reload; Off is saved and leaves nothing for the code");
 
   await page.click("[data-action=connect]");
   await pausedAt(0);
