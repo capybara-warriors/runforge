@@ -359,9 +359,9 @@ describe("the arrow keys at a pause", () => {
 
   test("with no program on the hub an arrow key sends it and pauses at line 1; that press doesn't drive", async () => {
     const { hub, session } = await ready({ lines: THREE });
-    await session.restart();
+    await session.finish();
     await until(session, atStart);
-    assert.equal(session.state.callout, "READY");
+    assert.equal(session.state.callout, "CARRY BACK");
     const n = hub.writes.length;
     await session.move("forward");
     await settled(session);
@@ -494,7 +494,7 @@ describe("the arrow keys at a pause", () => {
 // ---------------------------------------------------------------- running
 
 describe("running", () => {
-  test("Run from line 1: each code line is one command, notes are skipped, then X and DONE; Run again starts at the top", async () => {
+  test("Run from line 1: each code line is one command, notes are skipped, then X and DONE; Run at the end refuses until Finish", async () => {
     const lines = ["# start", "robot.straight(100)", "", "robot.turn(90, absolute=True)", "left_arm.run_angle(200, 90)", "wait(100)"];
     const { hub, session } = await ready({ lines });
     const n = hub.writes.length;
@@ -506,8 +506,19 @@ describe("running", () => {
     assert.deepEqual(session.state.debug, { kind: "steps", status: "finished", cursor: 6, current: null, jogged: 0 });
     assert.equal(session.state.callout, "DONE");
     assert.equal(hub.sources.length, 1, "Run from a pause at line 1 doesn't send the program again");
+    assert.equal(session.stage(), "plotting");
+    assert.equal(session.primary(), "finish");
+    const m = hub.writes.length;
+    assert.equal(await session.go(), false, "Enter never re-runs from the end");
+    assert.equal(await session.step(), false);
+    assert.equal(hub.sources.length, 1);
+    assert.deepEqual(hub.writes.slice(m), []);
+    assert.match(session.state.message, /Finish/);
+    await session.finish();
+    await until(session, atStart);
+    assert.equal(session.stage(), "released");
     await run(session);
-    assert.equal(hub.sources.length, 2, "Run at the end starts again from the top");
+    assert.equal(hub.sources.length, 2, "Run after Finish starts again from the top");
     assert.equal(session.state.debug.status, "finished");
     check(session);
   });
@@ -533,7 +544,7 @@ describe("running", () => {
     await run(session, () => session.step());
     assert.equal(session.state.debug.cursor, 1);
     assert.equal(session.state.callout, "PAUSED");
-    assert.equal(hub.writes.at(-1), "S 150 90", "the arrow keys' speed is set as soon as it pauses");
+    assert.equal(hub.writes.at(-1), "S 150 90 1", "the arrow keys' speed (and tight landing) is set as soon as it pauses");
     hub.hold();
     session.go();
     session.go();
@@ -671,7 +682,7 @@ describe("Stop, Back to start, Start over", () => {
   test("Stop mid-line ends the program: STOPPED, no program, robot back on the launch spot; Run goes from the top", async () => {
     const { hub, session } = await ready({ lines: THREE });
     await session.stop();
-    assert.match(session.state.message, /Nothing is moving.*Back to start/);
+    assert.match(session.state.message, /Nothing is moving.*Finish/);
     assert.notEqual(session.state.debug, null, "Stop at a pause changes nothing");
     hub.hold();
     session.go();
@@ -688,15 +699,24 @@ describe("Stop, Back to start, Start over", () => {
     check(session);
   });
 
-  test("Back to start at a pause: READY, no program; pressed again it says it is there already", async () => {
-    const { session } = await ready({ lines: THREE });
+  test("Finish at a pause: the program ends (released), nothing moves until Run; pressed again it says to carry the robot back", async () => {
+    const { hub, session } = await ready({ lines: THREE });
     await run(session, () => session.step());
-    await session.restart();
+    assert.equal(session.stage(), "paused");
+    assert.equal(session.primary(), "continue");
+    await session.finish();
     await until(session, atStart);
-    assert.equal(session.state.callout, "READY");
-    assert.match(session.state.message, /Back at the start/);
-    await session.restart();
-    assert.match(session.state.message, /Already at the start/);
+    assert.equal(hub.running, false, "the hub program ended: Pybricks lets go of every motor");
+    assert.equal(session.stage(), "released");
+    assert.equal(session.primary(), "run");
+    assert.equal(session.state.callout, "CARRY BACK");
+    assert.equal(session.state.message, "Carry the robot back to the launch spot. Then press Enter to run it, or Space to go one line at a time.");
+    assert.equal(await session.finish(), false);
+    assert.match(session.state.message, /Carry the robot back/);
+    const n = hub.writes.length;
+    await tick(50);
+    assert.deepEqual(hub.writes.slice(n), [], "nothing moves between Finish and Run");
+    assert.equal(hub.sources.length, 1);
   });
 
   test("the hub's own button ends the program: STOPPED", async () => {
@@ -708,7 +728,6 @@ describe("Stop, Back to start, Start over", () => {
 
   for (const [name, act, callout] of [
     ["Stop", (s) => s.stop(), "STOPPED"],
-    ["Back to start", (s) => s.restart(), "READY"],
     ["Start over", (s) => s.startOver(), "READY"],
   ]) {
     for (const when of ["at once", "during the upload"]) test(`${name} pressed while the program is being sent (${when}) is applied when it starts`, async () => {
@@ -756,36 +775,8 @@ describe("Stop, Back to start, Start over", () => {
     assert.match(session.state.message, /no code to run yet/);
   });
 
-  // Run at the end of the code sends the program again, which first ends the old one
-  // (halt()). Stop or Back to start pressed in that window must end the new run.
-  for (const [name, act, when] of [
-    ["Stop", (s) => s.stop(), "at once"],
-    ["Stop", (s) => s.stop(), "once Stop is live"],
-    ["Back to start", (s) => s.restart(), "at once"],
-    ["Back to start", (s) => s.restart(), "once Stop is live"],
-  ]) {
-    test(
-      `${name} pressed right after Run at the end of the code (${when}) stops the run from the top`,
-      {},
-      async () => {
-        const { hub, session } = await ready({ lines: THREE });
-        await run(session);
-        assert.equal(session.state.callout, "DONE");
-        const n = hub.writes.length;
-        session.go();
-        if (when !== "at once") await until(session, () => session.canStop(), "Stop to be live");
-        assert.equal(session.canStop(), true, "Stop is live: a run is on its way");
-        await act(session);
-        await until(session, (s) => atStart(s) || s.debug?.status === "finished", "the run to end or be stopped");
-        await tick(30);
-        assert.equal(session.state.debug, null, "back at the start");
-        assert.deepEqual(since(hub, n), [], "nothing drove");
-      },
-    );
-  }
-
   test(
-    "Run pressed right after Back to start runs from the top",
+    "Run pressed right after Finish runs from the top",
     {},
     async () => {
       const { hub, session } = await ready({ lines: THREE });
@@ -820,7 +811,7 @@ describe("changing the code", () => {
     check(session);
   });
 
-  test("deleting a line before the cursor moves the cursor and the breakpoints up with it", async () => {
+  test("deleting a note before the cursor moves the cursor and the breakpoints up with it; a line the robot drove can't go while it is live", async () => {
     const lines = ["robot.straight(100)", "# a", "robot.turn(90, absolute=True)", "robot.straight(50)"];
     const { session } = await ready({ lines, breaks: [3] });
     await run(session, () => session.step());
@@ -834,8 +825,9 @@ describe("changing the code", () => {
     assert.equal(session.state.debug.cursor, 2);
     assert.deepEqual(session.breaks(), []);
     assert.equal(session.deleteLine(5), false);
-    await run(session);
-    assert.equal(session.state.debug.status, "finished");
+    assert.equal(session.stage(), "plotting");
+    assert.equal(session.deleteLine(0), false, "the robot has driven it");
+    assert.match(session.state.message, /Press Finish, then delete it/);
     check(session);
   });
 
@@ -882,7 +874,7 @@ describe("changing the code", () => {
     assert.equal(session.setKind("arc"), true, "after driving");
     await until(session, atStart);
     assert.equal(session.state.kind, "arc");
-    assert.match(session.state.message, /Now running as smooth arcs\. Put the robot on the launch spot/);
+    assert.match(session.state.message, /Now running as smooth arcs\. Carry the robot back to the launch spot/);
     assert.deepEqual(session.code(), session.code("arc"));
     assert.deepEqual(session.numbers(0), []);
     assert.equal(session.setNumber(0, 0, "5").ok, false);
@@ -932,4 +924,230 @@ test("step sizes, battery, on() unsubscribes", async () => {
   session.setStep(2);
   await tick();
   assert.equal(n, 1);
+});
+
+// ---------------------------------------------------------------- round 7: after a real-hub drive
+
+describe("Finish, carry back, Run", () => {
+  test("the cycle: plot, Finish (the hub program ends, nothing moves), Run from the top; Enter never re-runs from the end", async () => {
+    const { hub, session } = await ready();
+    assert.equal(session.stage(), "start");
+    assert.equal(session.primary(), null, "no code yet: nothing to run");
+    await press(session, "forward", "right", "forward");
+    assert.equal(session.stage(), "plotting");
+    assert.equal(session.primary(), "finish");
+    assert.equal(await session.go(), false, "Enter while plotting doesn't run from here");
+    assert.equal(hub.sources.length, 1);
+    await session.finish();
+    await until(session, atStart);
+    assert.equal(hub.running, false);
+    assert.equal(session.stage(), "released");
+    assert.equal(session.primary(), "run");
+    assert.equal(session.state.debug, null, "the cursor is back on line 1");
+    const n = hub.writes.length;
+    await tick(40);
+    assert.deepEqual(hub.writes.slice(n), [], "no motion between Finish and Run");
+    await run(session);
+    assert.equal(hub.sources.length, 2, "Run sends the program: the gyro gets ready on the launch spot");
+    assert.deepEqual(since(hub, n), ["F 10", "H 5", "F 10", "X"]);
+    assert.equal(session.stage(), "plotting", "at the end of the run the robot is live, so the arrow keys add on");
+    assert.equal(session.primary(), "finish");
+    await press(session, "forward");
+    assert.deepEqual(code(session), ["robot.straight(10)", "robot.turn(5, absolute=True)", "robot.straight(20)"]);
+    check(session);
+  });
+
+  test("Finish while an arrow-key move is landing waits for it, so the move is in the code", async () => {
+    const { hub, session } = await ready();
+    hub.hold();
+    session.move("forward");
+    await tick(5);
+    const finishing = session.finish();
+    hub.release();
+    await finishing;
+    await until(session, atStart);
+    assert.deepEqual(code(session), ["robot.straight(10)"]);
+  });
+
+  test("Finish from a pause part-way gives up the run; Stop is only for a moving robot", async () => {
+    const { hub, session } = await ready({ lines: THREE });
+    await run(session, () => session.step());
+    assert.equal(session.stage(), "paused");
+    assert.equal(session.canStop(), false);
+    await session.finish();
+    await until(session, atStart);
+    assert.equal(session.state.callout, "CARRY BACK");
+    assert.equal(hub.running, false);
+    await session.move("forward"); // the robot back on the launch spot, ready
+    await settled(session);
+    hub.hold();
+    session.go();
+    await until(session, (s) => s.phase === "driving");
+    assert.equal(session.stage(), "running");
+    assert.equal(await session.finish(), false, "a moving robot is stopped with x, not finished");
+    assert.match(session.state.message, /x stops it/);
+    hub.release();
+    await run(session, () => {});
+  });
+
+  test("Run as switches from every state where the robot isn't moving; a live robot finishes first", async () => {
+    const lines = ["robot.straight(100)", "# spot 1", "robot.turn(90, absolute=True)", "robot.straight(50)"];
+    // released
+    let { session } = await ready({ lines, config: { arcs: true } });
+    await session.finish();
+    await until(session, atStart);
+    assert.equal(session.setKind("arc"), true);
+    assert.equal(session.state.kind, "arc");
+    assert.equal(session.setKind("steps"), true);
+    // live on the launch spot: switches in place, the program stays
+    await session.move("forward"); // gets the robot ready (that press doesn't drive)
+    await settled(session);
+    assert.equal(session.stage(), "start");
+    assert.equal(session.setKind("arc"), true);
+    assert.equal(session.stage(), "start");
+    assert.equal(session.state.kind, "arc");
+    session.setKind("steps");
+    // paused part-way, at the end of a run (with real-robot timing), and plotting
+    for (const where of ["paused", "end", "plotting"]) {
+      ({ session } = await ready({ lines, config: { arcs: true }, hub: new TestHub() }));
+      if (where === "paused") await run(session, () => session.step());
+      else await run(session);
+      if (where === "plotting") await press(session, "forward");
+      assert.equal(session.stage(), where === "paused" ? "paused" : "plotting", where);
+      assert.equal(session.setKind("arc"), true, where);
+      await until(session, atStart, `${where}: the robot lets go`);
+      assert.equal(session.state.kind, "arc", where);
+      assert.equal(session.state.callout, "CARRY BACK");
+      assert.match(session.state.message, /^Now running as smooth arcs\. Carry the robot back to the launch spot/);
+      await session.disconnect();
+    }
+  });
+
+  test("Run as from the end of a run with the pretend hub at real-robot speed", { timeout: 20000 }, async () => {
+    const hub = new TestHub();
+    hub.delayScale = 1;
+    const session = makeSession({ lines: ["robot.straight(20)", "robot.turn(10)"], config: { arcs: true } });
+    await session.connect(hub);
+    await until(session, idle, "the green light", 8000);
+    await session.go();
+    await until(session, (s) => s.debug?.status === "finished" && idle(s), "the end of the run", 8000);
+    assert.equal(session.setKind("arc"), true, "no 'wait until the robot stops' at the end");
+    await until(session, atStart, "the robot to let go", 8000);
+    assert.equal(session.state.kind, "arc");
+    await session.disconnect();
+  });
+
+  test("Run as is refused only while the robot moves", async () => {
+    const { hub, session } = await ready({ lines: THREE, config: { arcs: true } });
+    hub.hold();
+    session.go();
+    await until(session, (s) => s.phase === "driving");
+    assert.equal(session.setKind("arc"), false);
+    assert.match(session.state.message, /Wait until the robot stops/);
+    hub.release();
+    await run(session, () => {});
+  });
+});
+
+describe("changing a number keeps the robot and the code together", () => {
+  test("live: the line just done moves the robot by the difference; lines it drove before can't change; lines ahead change without moving", async () => {
+    const lines = ["robot.straight(99)", "robot.turn(30)", "robot.straight(40)", "robot.turn(90, absolute=True)", "left_arm.run_angle(200, 90)", "robot.straight(10)"];
+    const { hub, session } = await ready({ lines });
+    await run(session, () => session.step());
+    let n = hub.writes.length;
+    assert.deepEqual(session.canChange(0), { ok: true, moves: true });
+    assert.deepEqual(session.setNumber(0, 0, "199"), { ok: true });
+    await settled(session);
+    assert.deepEqual(since(hub, n), ["F 100"], "straight(99) -> straight(199) drives 100 mm on");
+    assert.equal(code(session)[0], "robot.straight(199)");
+    // a line ahead: changed, nothing moves
+    n = hub.writes.length;
+    assert.deepEqual(session.canChange(2), { ok: true, moves: false });
+    assert.deepEqual(session.setNumber(2, 0, "45"), { ok: true });
+    assert.deepEqual(hub.writes.slice(n), []);
+    await run(session, () => session.step());
+    // the line before the one just done: no
+    const before = session.canChange(0);
+    assert.equal(before.ok, false);
+    assert.match(before.error, /Press Finish/);
+    assert.equal(session.setNumber(0, 0, "5").ok, false);
+    n = hub.writes.length;
+    assert.deepEqual(session.setNumber(1, 0, "45"), { ok: true });
+    await settled(session);
+    assert.deepEqual(since(hub, n), ["T 15"], "a relative turn turns by the difference");
+    await run(session, () => session.step());
+    await run(session, () => session.step());
+    n = hub.writes.length;
+    assert.deepEqual(session.setNumber(3, 0, "60"), { ok: true });
+    await settled(session);
+    assert.deepEqual(since(hub, n), ["H 60"], "an absolute turn turns to the new heading");
+    await run(session, () => session.step());
+    n = hub.writes.length;
+    assert.deepEqual(session.setNumber(4, 1, "120"), { ok: true });
+    await settled(session);
+    assert.deepEqual(since(hub, n), ["A D 200 30"], "a motor line turns the motor by the difference");
+    n = hub.writes.length;
+    assert.deepEqual(session.setNumber(4, 0, "300"), { ok: true });
+    assert.deepEqual(hub.writes.slice(n), [], "a new speed moves nothing");
+    check(session);
+  });
+
+  test("an arc's radius can't change while live; at the end the last line still moves the robot", async () => {
+    const { hub, session } = await ready({ lines: ["robot.arc(radius=150, angle=45)"] });
+    await run(session);
+    assert.equal(session.stage(), "plotting");
+    assert.match(session.setNumber(0, 0, "200").error, /radius/);
+    const n = hub.writes.length;
+    assert.deepEqual(session.setNumber(0, 1, "60"), { ok: true });
+    await settled(session);
+    assert.deepEqual(since(hub, n), ["R 150 15"]);
+  });
+
+  test("released: any number and any line can change, and nothing moves", async () => {
+    const { hub, session } = await ready({ lines: THREE });
+    await run(session);
+    await session.finish();
+    await until(session, atStart);
+    const n = hub.writes.length;
+    for (const i of [0, 1, 2]) assert.deepEqual(session.canChange(i), { ok: true, moves: false });
+    assert.deepEqual(session.setNumber(0, 0, "300"), { ok: true });
+    assert.deepEqual(session.setNumber(2, 0, "70"), { ok: true });
+    assert.equal(session.deleteLine(1), true);
+    await tick(30);
+    assert.deepEqual(hub.writes.slice(n), []);
+    assert.deepEqual(code(session), ["robot.straight(300)", "robot.straight(70)"]);
+  });
+});
+
+describe("step sizes and landing", () => {
+  test("the presets: 5, 10, 25, 50, 100 mm and 1, 5, 10, 15, 30 degrees", () => {
+    assert.deepEqual(STEPS.map((s) => s[0]), [5, 10, 25, 50, 100]);
+    assert.deepEqual(STEPS.map((s) => s[1]), [1, 5, 10, 15, 30]);
+  });
+
+  test("a move that lands within the tight tolerance is written as asked; further off, as the robot really did", async () => {
+    const { hub, session } = await ready();
+    // the pretend robot falls 1 mm short, then (pushing on something) 6 mm short
+    const real = hub.writeLine.bind(hub);
+    let short = 1;
+    hub.writeLine = (text) => real(/^F 10$/.test(text) ? `F ${10 - short}` : text);
+    await press(session, "forward");
+    assert.deepEqual(code(session), ["robot.straight(10)"], "1 mm short is inside the landing tolerance");
+    short = 6;
+    await press(session, "forward");
+    assert.deepEqual(code(session), ["robot.straight(14)"], "6 mm short is real: 10 + 4");
+    // a 5 degree turn that the gyro reads as 5.065 (the pretend hub's gyro) is written as 5
+    session.setStep(1);
+    await press(session, "right");
+    assert.equal(code(session).at(-1), "robot.turn(5, absolute=True)");
+  });
+
+  test("the hub program asks for a tight landing only for the arrow keys", async () => {
+    const { hub, session } = await ready({ lines: THREE });
+    assert.match(hub.sources[0], /target_tolerances\(speed=10, position=2\)/);
+    await run(session, () => session.step());
+    assert.ok(hub.writes.includes("S 150 90 1"), "a pause sets the arrow keys' speed with the tight landing");
+    await run(session);
+    assert.ok(hub.writes.includes("S 350 350"), "code lines run with the drive base's own landing");
+  });
 });

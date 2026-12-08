@@ -14,13 +14,26 @@ import { INTERNAL_NAMES, arcCode, gearsOk, mergeMotors, namesFromConfig, ratio, 
 import { defaults, loadProgram, saveProgram } from "./config.js";
 import { displayLine, isCodeLine, lineNumbers, mergeLines, movesFromLines, parseLine, setLineNumber, wireCommand } from "./lines.js";
 import { pyRound } from "./path_math.js";
-import { JOG_SPEED, RUN_SPEED, debugProgram } from "./programs.js";
+import { JOG_SPEED, NUDGE_TOLERANCE, RUN_SPEED, debugProgram } from "./programs.js";
 import { loadSong, pickSong, saveSong } from "./songs.js";
 
-export { JOG_SPEED, RUN_SPEED };
+export { JOG_SPEED, NUDGE_TOLERANCE, RUN_SPEED };
 
 // Arrow-key step sizes: (mm, degrees) for one press.
-export const STEPS = Object.freeze([[5, 1], [10, 5], [25, 5], [50, 15], [100, 30]].map((s) => Object.freeze(s)));
+export const STEPS = Object.freeze([[5, 1], [10, 5], [25, 10], [50, 15], [100, 30]].map((s) => Object.freeze(s)));
+
+// What the drive screen is doing, for the buttons and the keys (session.stage()):
+//   offline    no hub
+//   sending    the hub program is being sent, or the gyro is getting ready (hands off)
+//   running    a code line is moving the robot
+//   ending     Finish or Stop was pressed: the hub program is ending
+//   released   no program on the hub: the wheels are loose, the robot goes back on the
+//              launch spot by hand, and nothing moves until Run or Step
+//   start      live on the launch spot, nothing driven yet
+//   paused     live part-way through the code (Step or a breakpoint)
+//   plotting   live at the end of the code: the arrow keys write it
+// One rule for Enter: live and away from the launch spot (paused or plotting) Enter
+// never starts a run from the top; released (or live on the launch spot) it runs.
 // The motor keys' step, in degrees (at the ARM when the motor has an attachment's gears).
 export const MOTOR_STEPS = Object.freeze([1, 5, 15, 45, 90]);
 // Attachment motor nudges always run at this speed, in degrees per second.
@@ -64,6 +77,9 @@ function numberSpots(lines) {
   return lines.map((line) => line.replace(/^# spot \d+/, () => `# spot ${++n}`));
 }
 
+// What to do once the robot has let go (after Finish, Stop or switching Run as).
+const CARRY_BACK = "Carry the robot back to the launch spot. Then press Enter to run it, or Space to go one line at a time.";
+
 export class Session {
   constructor({ config, storage = null } = {}) {
     this.config = config || defaults();
@@ -77,10 +93,10 @@ export class Session {
     this._changeQueued = false;
     this._program = loadProgram(storage); // { lines, breaks: { steps, arc } }
     this._loading = false; // the hub program is being sent
-    this._cancel = null; // Stop / Back to start / Start over pressed while it was being sent
+    this._cancel = null; // Stop / Finish / Start over pressed while it was being sent
     this._runWaiting = null; // a Run pressed while the program was ending: it starts once it has
     this._dbg = null; // the debugger's own notes while state.debug is set (see "the debugger")
-    this._dbgEnding = null; // why the hub program is being ended: "restart", "startover", "quiet" or null
+    this._dbgEnding = null; // why the hub program is being ended: "finish", "stop", "startover", "quiet" or null
     this.state = {
       phase: "disconnected",
       callout: "CONNECT",
@@ -184,22 +200,27 @@ export class Session {
     return arcCode(mergeMotors(path), end, names);
   }
 
-  // Switch between the step code and the arcs. Only at the start: the two don't share
-  // line numbers, so a run can't change over in the middle.
+  // Switch between the step code and the arcs. The two don't share line numbers, so a
+  // run can't change over in the middle: whenever the robot is not moving, a live robot
+  // away from the launch spot is finished first (it lets go, to be carried back), then
+  // the other kind is the one that runs.
   setKind(kind) {
     const k = kind === "arc" && this.config.arcs ? "arc" : "steps";
-    if (k === this._kind()) return true;
+    if (k === this._kind() && !this._kindWanted) return true;
     const dbg = this.state.debug;
-    if (this._loading || (dbg && dbg.status !== "paused")) {
+    const stage = this.stage();
+    if (stage === "sending" || stage === "running" || moves(this._jog.busy) || this._jog.queue.some((q) => moves(q[0]))) {
       this._say(null, "Wait until the robot stops, then switch.");
       return false;
     }
-    if (dbg && dbg.cursor !== 0) {
-      // Away from the start (part-way, or at the end after driving): the other kind runs
-      // from the launch spot, so switching goes back to the start by itself.
+    if (stage === "ending") {
+      this._kindWanted = k; // it is letting go already: switch once it has
+      return true;
+    }
+    if (stage === "paused" || stage === "plotting") {
       this._settleJogged();
       this._kindWanted = k;
-      this._end("restart");
+      this._end("finish");
       return true;
     }
     this._settleJogged();
@@ -241,6 +262,7 @@ export class Session {
     if (this._loading || (dbg && dbg.status !== "paused" && dbg.status !== "finished") || moves(this._jog.busy) || this._jog.queue.some((q) => moves(q[0]))) {
       return "Wait until the robot stops, then change the code.";
     }
+    if (this._dbgEnding && this._dbgEnding !== "quiet") return "Wait a moment: the robot is letting go.";
     return null;
   }
 
@@ -261,29 +283,96 @@ export class Session {
     return line === undefined ? [] : lineNumbers(displayLine(line, names), names);
   }
 
-  // Change number n of line i: { ok: true } or { ok: false, error }.
-  setNumber(i, n, value) {
+  // The line the robot has just done: the last code line before the cursor (null if none).
+  _lastDone() {
+    const dbg = this.state.debug;
+    if (!dbg) return null;
+    const lines = this._program.lines;
+    for (let i = Math.min(dbg.cursor, lines.length) - 1; i >= 0; i--) if (isCode(lines[i])) return i;
+    return null;
+  }
+
+  // May line i be changed now ("number") or deleted ("delete"), and does the robot move
+  // when it is? { ok: true, moves } or { ok: false, error }. The code and the robot
+  // never disagree:
+  //   released (no program on the hub)   any line; nothing moves, the next run uses it
+  //   live, a line that hasn't run yet   nothing moves (the robot gets there later)
+  //   live, the line it has just done    a number: the robot moves by the difference;
+  //                                      it can't be deleted (u takes back arrow keys)
+  //   live, a line before that           no: Finish first
+  canChange(i, what = "number") {
     const locked = this._codeLocked();
     if (locked) return { ok: false, error: locked };
     const lines = this._program.lines;
     if (!(Number.isInteger(i) && i >= 0 && i < lines.length)) return { ok: false, error: "That line isn't there any more." };
+    const dbg = this.state.debug;
+    if (!dbg || i >= dbg.cursor) return { ok: true, moves: false };
+    if (!isCode(lines[i])) return { ok: true, moves: false }; // a note moves nothing
+    if (what === "number" && i === this._lastDone()) return { ok: true, moves: true };
+    return {
+      ok: false,
+      error: what === "number" ? "The robot has already driven past this line. Press Finish, then change it." : "The robot has already driven this line. Press Finish, then delete it.",
+    };
+  }
+
+  // What the robot does when the line it has just done changes from one statement to
+  // another: { cmd } (null = nothing moves) or { error }. The same moves an arrow key
+  // makes: straight(99) -> straight(199) drives 100 mm on.
+  _difference(was, now) {
+    switch (now.op) {
+      case "straight":
+        return { cmd: now.mm !== was.mm ? ["F", now.mm - was.mm] : null };
+      case "turn":
+        if (now.absolute) return { cmd: now.deg !== was.deg ? ["H", now.deg] : null };
+        return { cmd: now.deg !== was.deg ? ["T", now.deg - was.deg] : null };
+      case "arc":
+        if (now.radius !== was.radius) return { error: "The robot can't redo a curve from where it is. Press Finish, then change the radius." };
+        return { cmd: now.angle !== was.angle ? ["R", now.radius, now.angle - was.angle] : null };
+      case "motor":
+        if (!this.config.attachments?.[SIDE[now.port]]) return { cmd: null };
+        return { cmd: now.deg !== was.deg ? ["A", now.port, now.speed, now.deg - was.deg] : null };
+      default:
+        return { cmd: null }; // a wait, or a speed: nothing to move
+    }
+  }
+
+  // Change number n of line i: { ok: true } or { ok: false, error }. On the line the
+  // robot has just done, the robot moves by the difference (see canChange()).
+  setNumber(i, n, value) {
+    const rule = this.canChange(i, "number");
+    if (!rule.ok) return rule;
+    const lines = this._program.lines;
     const set = setLineNumber(lines[i], n, value);
     if (!set.ok) return set;
+    let cmd = null;
+    if (rule.moves) {
+      const was = parseLine(lines[i], INTERNAL_NAMES);
+      const now = parseLine(set.line, INTERNAL_NAMES);
+      const diff = was.ok && now.ok ? this._difference(was.stmt, now.stmt) : { cmd: null };
+      if (diff.error) return { ok: false, error: diff.error };
+      cmd = diff.cmd;
+    }
     this._settleJogged();
     lines[i] = set.line;
     this._codeChanged();
+    if (cmd) {
+      this._jogSpeed(); // the arrow keys' speed and tight landing (sent already at a pause)
+      this._send(cmd, "E");
+      this._say(null, `Changed: the robot ${cmd[0] === "A" ? "turns the motor" : "moves"} by the difference, so it is where the code says.`);
+    } else {
+      this._sayWhere();
+    }
     return { ok: true };
   }
 
   deleteLine(i) {
-    const locked = this._codeLocked();
-    if (locked) {
-      this._say(null, locked);
+    const rule = this.canChange(i, "delete");
+    if (!rule.ok) {
+      this._say(null, rule.error);
       return false;
     }
     this._settleJogged();
     const lines = this._program.lines;
-    if (!(Number.isInteger(i) && i >= 0 && i < lines.length)) return false;
     lines.splice(i, 1);
     this._setBreaks("steps", this.breaks("steps").filter((b) => b !== i).map((b) => (b > i ? b - 1 : b)));
     const dbg = this.state.debug;
@@ -529,7 +618,7 @@ export class Session {
   }
 
   // The hub's "user program running" flag changed. Going off means the hub program
-  // ended: Stop, Back to start, Start over, the hub's own button, or a crash.
+  // ended: Stop, Finish, Start over, the hub's own button, or a crash.
   _setRunning(running) {
     const was = this._running;
     this._running = running;
@@ -551,21 +640,21 @@ export class Session {
     this._dbg = null;
     this.state.jog.moves = [];
     this.state.phase = this._connected() ? "ready" : this.state.phase;
-    const switched = this._kindWanted && why === "restart" ? this._kindWanted : null;
+    const switched = this._kindWanted && (why === "finish" || why === "stop") ? this._kindWanted : null;
     this._kindWanted = null;
     if (switched) {
       this.state.kind = switched;
       this._saveKind();
-      this._say("READY", `Now running as ${switched === "arc" ? "smooth arcs" : "steps"}. Put the robot on the launch spot, then press Enter.`);
+      this._say("CARRY BACK", `Now running as ${switched === "arc" ? "smooth arcs" : "steps"}. ${CARRY_BACK}`);
       return;
     }
-    this._say(why === "restart" || why === "startover" ? "READY" : "STOPPED", this._startMessage(why));
+    this._say(why === "startover" ? "READY" : why === "finish" ? "CARRY BACK" : "STOPPED", this._startMessage(why));
   }
 
   _startMessage(why) {
     if (why === "startover") return "Cleared: the code is empty. Put the robot on the launch spot, then drive with the arrow keys.";
-    if (why === "restart") return "Back at the start. Put the robot on the launch spot. Then Enter runs the code, Space does one line, and the arrow keys drive.";
-    return "Stopped. Put the robot back on the launch spot, then press Enter to run the code from the top.";
+    if (why === "finish") return CARRY_BACK;
+    return `Stopped. ${CARRY_BACK}`;
   }
 
   // ---------------------------------------------------------------- what the hub says
@@ -643,7 +732,7 @@ export class Session {
       return false;
     }
     if (middle) {
-      this._say(null, "The arrow keys change the Steps, and this is the middle of a Smooth arcs run. Press Enter to finish it, or r to go back to the start, then drive.");
+      this._say(null, "The arrow keys change the Steps, and this is the middle of a Smooth arcs run. Press Finish, carry the robot back, then drive.");
       return false;
     }
     const atEnd = Boolean(dbg) && dbg.cursor > 0;
@@ -670,9 +759,15 @@ export class Session {
     this._jog.noMotor = false;
     let say = null;
     let moved = 0;
-    if (kind === "F" || kind === "U") {
-      // U = an undo: the robot really moved, but it isn't part of the path
+    let heading = h;
+    if (kind === "F" || kind === "U" || (kind === "E" && sent[0] === "F")) {
+      // U = an undo, E = a changed number: the robot really moved, but the code has it already
       moved = d - this._jog.d;
+      // Landed within the tight tolerance of what was asked: the code says what was
+      // asked (the drive base's next move starts from there too). Further off (it
+      // pushed against something): what it really did.
+      const asked = Number(sent[1]);
+      if (kind === "F" && Math.abs(moved - asked) <= NUDGE_TOLERANCE.mm) moved = asked;
       pose[0] += moved * Math.cos(radians(h));
       pose[1] += moved * Math.sin(radians(h));
     }
@@ -680,7 +775,9 @@ export class Session {
       jog.moves.push(["F", moved, pose.slice()]);
       jog.trail.push([pose[0], pose[1]]);
     } else if (kind === "T") {
-      jog.moves.push(["T", h, pose[2]]);
+      const asked = Number(sent[1]);
+      if (Math.abs(h - pose[2] - asked) <= NUDGE_TOLERANCE.deg) heading = pose[2] + asked;
+      jog.moves.push(["T", heading, pose[2]]);
     } else if (kind === "A") {
       const port = sent[1];
       const gears = this.state.attach;
@@ -693,7 +790,7 @@ export class Session {
       }
     }
     this._jog.d = d;
-    pose[2] = h;
+    pose[2] = heading;
     if (kind === "L") this._lineDone(noMotor);
     else if (kind === "S" && this._dbg && this._dbg.lineWaiting) this._sendLine();
     else if (["F", "T", "A", "U"].includes(kind)) this._writeJogged();
@@ -974,7 +1071,7 @@ export class Session {
       return true;
     }
     if (dbg && this._dbgEnding) {
-      // Back to start or Stop was just pressed: once the program has ended, this is a run from the top.
+      // Finish or Stop was just pressed: once the program has ended, this is a run from the top.
       const mine = (this._runWaiting = {});
       await this._whenEnded(3000);
       dbg = this.state.debug;
@@ -988,6 +1085,12 @@ export class Session {
     }
     if (dbg) {
       if (dbg.status === "paused" && dbg.cursor < this._lines().length) return this._resume(until);
+      if (this._lines().slice(0, dbg.cursor).some(isCode)) {
+        // At the end, away from the launch spot: a run from the top would start right
+        // here, before anyone could carry the robot back. Finish first.
+        this._say(null, "The robot is at the end of the code. Press Enter to Finish, carry it back to the launch spot, then run it.");
+        return false;
+      }
     }
     return this._load(until);
   }
@@ -1140,9 +1243,10 @@ export class Session {
   _idleCallout() {
     const dbg = this.state.debug;
     if (this.state.keys === "motor") return "MOTOR";
+    const stage = this.stage();
     if (dbg.status === "finished") return "DONE";
-    if (dbg.cursor >= this._lines().length) return "DRIVE";
-    return dbg.cursor === 0 ? "READY" : "PAUSED";
+    if (stage === "plotting" || (stage === "start" && dbg.cursor >= this._lines().length)) return "DRIVE";
+    return stage === "start" ? "READY" : "PAUSED";
   }
 
   // What to do next while it waits. The line number is read from the cursor every
@@ -1150,15 +1254,19 @@ export class Session {
   _pauseMessage() {
     const dbg = this.state.debug;
     const count = this._lines().length;
+    const stage = this.stage();
     if (dbg.kind === "arc") {
-      if (dbg.status === "finished") return "The run is done. To run it again, put the robot on the launch spot and press Enter.";
-      return dbg.cursor === 0 ? "Robot on the launch spot? Enter runs the arcs, Space does one line." : `Paused before line ${dbg.cursor + 1}. Enter runs on, Space does one line.`;
+      if (stage === "plotting") return "The run is done. Press Enter to Finish: the robot lets go, so you can carry it back.";
+      return stage === "start" ? "Robot on the launch spot? Enter runs the arcs, Space does one line." : `Paused before line ${dbg.cursor + 1}. Enter carries on, Space does one line, Finish gives up this run.`;
     }
     if (count === 0) return "Drive with the arrow keys. Every move is written as code.";
-    if (dbg.status === "finished") return "The run is done. The arrow keys add more moves at the end. To run it again, put the robot on the launch spot and press Enter.";
-    if (dbg.cursor >= count) return "The arrow keys add moves at the end of the code. To run it, put the robot on the launch spot and press Enter.";
-    if (dbg.cursor === 0) return "Robot on the launch spot? Enter runs the code, Space does one line.";
-    return `Paused before line ${dbg.cursor + 1}. The arrow keys nudge the robot and write it into the code. Enter runs on, Space does one line.`;
+    if (stage === "plotting") {
+      return dbg.status === "finished"
+        ? "The run is done. The arrow keys add more moves. Press Enter to Finish: the robot lets go, so you can carry it back."
+        : "The arrow keys write the code. Press Enter to Finish: the robot lets go, so you can carry it back.";
+    }
+    if (stage === "start") return "Robot on the launch spot? Enter runs the code, Space does one line.";
+    return `Paused before line ${dbg.cursor + 1}. The arrow keys nudge the robot and write it into the code. Enter carries on, Space does one line.`;
   }
 
   // The code or the cursor changed while it waits: say where the robot is now.
@@ -1233,7 +1341,7 @@ export class Session {
   _jogSpeed() {
     if (this._dbg.speed === "jog") return;
     this._dbg.speed = "jog";
-    this._send(["S", JOG_SPEED.mm, JOG_SPEED.deg]);
+    this._send(["S", JOG_SPEED.mm, JOG_SPEED.deg, 1]); // 1 = land tightly (NUDGE_TOLERANCE)
   }
 
   // Write the arrow-key moves made at this pause into the code, at the cursor, as
@@ -1279,7 +1387,7 @@ export class Session {
     if (this.state.debug) this.state.debug.jogged = 0;
   }
 
-  // End the hub program: why = "stop", "restart" (Back to start), "startover".
+  // End the hub program: why = "stop", "finish", "startover".
   // False if there was none.
   _end(why) {
     this._runWaiting = null; // a Run waiting for the program to end is called off too
@@ -1297,10 +1405,58 @@ export class Session {
     return true;
   }
 
-  // Back to the start: the program on the hub ends (the wheels go loose, so the robot
-  // is easy to carry back), and the next Run, Step or arrow key begins at the top.
-  async restart() {
-    if (!this._end("restart")) this._say(null, "Already at the start. Enter runs the code, Space does one line, the arrow keys drive.");
+  // Finish: the program on the hub ends, so the motors let go (Pybricks coasts every
+  // motor when a program ends) and the robot can be carried back to the launch spot
+  // without the wheels fighting. The code stays as it is; the cursor goes to line 1, and
+  // nothing moves until Run or Step. A move the arrow keys are making lands first, so
+  // it is in the code.
+  async finish() {
+    const stage = this.stage();
+    if (stage === "running" || stage === "sending") {
+      this._say(null, "The robot is moving: x stops it now.");
+      return false;
+    }
+    if (stage === "ending") return true;
+    if (stage === "released" || stage === "offline") {
+      this._say(null, stage === "released" ? CARRY_BACK : "Connect to the hub first.");
+      return false;
+    }
+    if (this._jog.busy || this._jog.queue.length) {
+      const dbg = this.state.debug;
+      await this._whenIdle(5000);
+      // It ended meanwhile (or ended and a new run began): nothing left to finish.
+      if (this.state.debug !== dbg || this._dbgEnding || this._loading || this._mode !== "debug") return true;
+    }
+    this._settleJogged();
+    return this._end("finish");
+  }
+
+  // The old name for Finish (Back to start).
+  restart() {
+    return this.finish();
+  }
+
+  // What the drive screen is doing: see the list at the top of this file.
+  stage() {
+    if (!this._connected()) return "offline";
+    const dbg = this.state.debug;
+    if ((this._dbgEnding && this._dbgEnding !== "quiet") || this._runWaiting) return "ending";
+    if (this._loading || (dbg && dbg.status === "starting")) return "sending";
+    if (!dbg) return "released";
+    if (dbg.status === "running") return "running";
+    const lines = this._lines();
+    if (!lines.slice(0, dbg.cursor).some(isCode)) return "start";
+    return dbg.cursor >= lines.length ? "plotting" : "paused";
+  }
+
+  // What Enter does now: "run" (from the launch spot), "continue", "finish", or null.
+  primary() {
+    const stage = this.stage();
+    const code = this._lines().some(isCode);
+    if (stage === "released" || stage === "start") return code ? "run" : null;
+    if (stage === "paused") return "continue";
+    if (stage === "plotting") return "finish";
+    return null;
   }
 
   // Is anything moving, or about to? Stop is for a robot that is moving.
@@ -1315,7 +1471,7 @@ export class Session {
   async stop() {
     if (!this._connected()) return;
     if (!this.canStop()) {
-      this._say(null, this.state.debug ? "Nothing is moving. To run from the top again, press r (Back to start)." : "Nothing is moving.");
+      this._say(null, this.state.debug ? "Nothing is moving. To run from the top again, press Finish and carry the robot back." : "Nothing is moving.");
       return;
     }
     this._end("stop");

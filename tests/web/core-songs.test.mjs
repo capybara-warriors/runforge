@@ -136,7 +136,9 @@ test("random by default: a song from the list is built into the hub program, and
   await wait((s) => s.debug.status === "finished");
   await rest();
   assert.deepEqual(moves(), ["N", "F 60", "H 30"], "the song starts, then the first line");
-  await session.go(); // at the end: from the top again, with a song again
+  await session.finish(); // at the end: Finish, carry it back, then Run from the top, with a song again
+  await wait((s) => s.debug === null);
+  await session.go();
   await wait((s) => s.debug.status === "finished" && s.phase === "paused");
   await rest();
   assert.deepEqual(moves(), ["N", "F 60", "H 30"]);
@@ -167,7 +169,9 @@ test("Off sends nothing and builds nothing in; the choice is kept and heard from
   assert.deepEqual(moves(), ["F 60", "H 30"]);
   session.setSong({ choice: "Charge!" });
   assert.deepEqual(JSON.parse(storage.getItem(SONG_KEY)), { choice: "Charge!", inCode: false });
-  await session.go(); // at the end: the program is sent again, now with the song
+  await session.finish(); // at the end: Finish, then Run sends the program again, now with the song
+  await wait((s) => s.debug === null);
+  await session.go();
   await wait((s) => s.debug.status === "finished" && s.phase === "paused");
   await rest();
   assert.equal(session.state.song.name, "Charge!");
