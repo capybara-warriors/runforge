@@ -7,8 +7,6 @@
 // BASE_URL      where the app is served (default http://localhost:8000/)
 // PLAYWRIGHT_WS_ENDPOINT   connect to a running browser instead of launching one
 // SHOTS_DIR     where the screenshots go (default: a runforge-shots folder in the temp dir)
-// LOOK          classic | faceplate: run the whole suite in that look (DESIGN.md, "Looks");
-//               unset = the default look, as a first visit gets it
 //
 // Needs playwright-core (or playwright) where Node can find it, e.g. NODE_PATH.
 
@@ -28,7 +26,6 @@ try {
 
 const BASE = (process.env.BASE_URL || "http://localhost:8000/").replace(/\/?$/, "/");
 const SHOTS = process.env.SHOTS_DIR || join(tmpdir(), "runforge-shots");
-const LOOK = process.env.LOOK || "";
 const SIZES = [
   [1366, 768],
   [1024, 640],
@@ -48,18 +45,13 @@ const browser = process.env.PLAYWRIGHT_WS_ENDPOINT
 let page;
 const pageErrors = [];
 
-// Every screenshot in both themes (the app follows the system setting on "auto") and at
-// both sizes.
+// Every screenshot at both sizes (the app is dark only).
 async function shot(name) {
-  for (const scheme of ["dark", "light"]) {
-    await page.emulateMedia({ colorScheme: scheme });
-    for (const [w, h] of SIZES) {
-      await page.setViewportSize({ width: w, height: h });
-      await page.waitForTimeout(450); // let the map settle and the robot glide
-      await page.screenshot({ path: join(SHOTS, `${name}-${scheme}-${w}x${h}.png`) });
-    }
+  for (const [w, h] of SIZES) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(450); // let the map settle and the robot glide
+    await page.screenshot({ path: join(SHOTS, `${name}-${w}x${h}.png`) });
   }
-  await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
 }
 
@@ -130,8 +122,6 @@ try {
       }
     };
   });
-  // The look is kept in localStorage: set it before every load, so clearing storage keeps it.
-  if (LOOK) await context.addInitScript((look) => localStorage.setItem("runforge-look", look), LOOK);
   page = await context.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));
   page.on("console", (m) => m.type() === "error" && pageErrors.push(m.text()));
@@ -140,15 +130,21 @@ try {
   await page.goto(BASE + "?fake=fast");
   await page.evaluate(() => localStorage.clear());
   await page.goto(BASE + "?fake=fast");
-  const look = LOOK || "classic";
-  assert.equal(await page.getAttribute("html", "data-look"), look);
-  assert.equal(await page.getAttribute("#look-css", "href"), look === "faceplate" ? "css/faceplate.css" : "css/app.css");
-  ok(`the ${look} look is loaded`);
+  assert.deepEqual(await page.$$eval("link[rel=stylesheet]", (ls) => ls.map((l) => l.getAttribute("href"))), ["css/faceplate.css"]);
+  ok("one stylesheet, faceplate.css");
   await page.waitForSelector("#onboarding:not([hidden]) [data-action=ob-connect]");
   assert.match(await page.textContent("#onboarding"), /Try it without a robot/);
   assert.match(await page.textContent("#onboarding"), /Load a setup file/);
   assert.ok(await page.isVisible("#onboarding .badge"), "the pretend robot badge shows");
-  ok("first run shows the welcome, with Connect, Try it without a robot and Load a setup file");
+  {
+    const big = await page.evaluate(() => ({
+      button: document.querySelector("[data-action=ob-connect]").getBoundingClientRect().height,
+      logo: document.querySelector(".hero-logo").getBoundingClientRect().width,
+      name: parseFloat(getComputedStyle(document.querySelector(".wordmark.big")).fontSize),
+    }));
+    assert.ok(big.button >= 52 && big.logo >= 120 && big.name >= 44, `the welcome is big: button ${big.button}px, logo ${big.logo}px, name ${big.name}px`);
+  }
+  ok("first run shows the welcome, big, with Connect, Try it without a robot and Load a setup file");
   await shot("01-welcome");
 
   await page.click("[data-action=ob-connect]");
@@ -304,13 +300,25 @@ try {
   assert.ok(await page.isVisible(".cl.end.cursor"));
   await readoutSays(/^[\d.]+ in forward · [\d.]+ in (left|right) · facing 10° left$/);
   assert.equal(await page.textContent(".map-scale span"), "4 in", "the map's scale bar is in inches too");
-  assert.match(await page.textContent("[data-step='0']"), /10 mm\s*≈ 0\.4 in/, "the step buttons say mm (what the code says), with inches beside");
+  assert.equal((await page.textContent("[data-step='0']")).trim(), "10 mm5°", "the move sizes say mm (what the code says), no inches, in inches too");
+  assert.equal(await page.textContent(".strip-label"), "Move size");
+  assert.equal(await page.$(".controls kbd:not(.keys-switch kbd)"), null, "no [ ] legend in the strip");
+  {
+    const strip = await page.evaluate(() => {
+      const row = document.querySelector(".strip-row").getBoundingClientRect();
+      const sizes = [...document.querySelectorAll(".step:not([hidden])")].map((b) => getComputedStyle(b).borderBottomColor);
+      const sw = document.querySelector(".keys-switch").getBoundingClientRect();
+      return { sizes, oneRow: sw.top >= row.top - 1 && sw.bottom <= row.bottom + 1 };
+    });
+    assert.equal(new Set(strip.sizes).size, 4, `four sizes, four different colors (${strip.sizes.join(" ")})`);
+    assert.ok(strip.oneRow, "Drive | Motor is on the same row as the sizes");
+  }
   assert.notEqual(await page.getAttribute(".map-code", "points"), "0.0,-0.0", "the code's path is on the map");
   // plotting: the one button is Finish (Enter); no Step, no Stop, no Run
   assert.deepEqual(await page.$$eval(".code-toolbar .tool:not([hidden])", (els) => els.map((e) => e.dataset.action)), ["finish"]);
   assert.ok(await page.$("[data-action=finish].primary"), "Finish is the primary button");
   assert.equal(await page.textContent("[data-action=finish] kbd"), "Enter");
-  ok("the arrow keys drive and every move is written as code at once; [ ] and the step buttons change the step; plotting shows only Finish");
+  ok("the arrow keys drive and every move is written as code at once; [ ] and the Move size buttons (mm, four colors, one row with Drive | Motor) change the size; plotting shows only Finish");
   await shot("07-driving");
 
   await page.keyboard.press("u");
@@ -353,7 +361,8 @@ try {
   await bannerSays("DRIVING");
   assert.ok(await page.isEnabled("[data-action=stop]"));
   assert.ok(await page.$("[data-action=stop].armed"), "Stop is live while the robot moves");
-  assert.match(await page.textContent("#key-hints"), /stop/);
+  assert.equal((await page.textContent("#key-hints")).trim(), "", "running: no key hints (x and Space are on Stop and Step)");
+  assert.equal(await page.textContent("[data-action=stop] kbd"), "x");
   await shot("08-test-run");
   await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
   await until("s.state.callout === 'DONE' && s.state.debug && s.state.debug.status === 'finished'", 60000);
@@ -531,7 +540,8 @@ try {
   assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 0, "no line is ticked");
   assert.ok(await page.isVisible(".cl[data-line='0'].cursor"), "the cursor is on line 1");
   assert.match(await page.textContent(".banner-message"), /launch spot/);
-  assert.match(await page.textContent("#key-hints"), /n\s*clear/, "the key hints say n is Clear run");
+  assert.doesNotMatch(await page.textContent("#key-hints"), /clear|copy|run/, "keys with a button (n, c, Enter) are not in the key hints");
+  assert.equal(await page.textContent("[data-action=clear-run] kbd"), "n", "n sits on Clear run");
   ok("Finish (Enter at the end): the map robot is on START facing ahead, no ticks, cursor on line 1, the banner says where the robot goes");
   await shot("13-back-to-start");
 
@@ -781,7 +791,8 @@ try {
   await page.waitForSelector("#controls[data-keys=motor]");
   await bannerSays("MOTOR");
   assert.equal(await page.textContent(".banner-word"), "MOTOR KEYS");
-  assert.equal(await page.textContent("[data-step='0'] .step-text"), "1°");
+  assert.equal(await page.textContent("[data-step='0'] .step-mm"), "1°");
+  assert.match(await page.textContent("#key-hints"), /^←↑↓→\s*pick and turn a motor/, "the four arrows are one group, labeled for the motor keys");
   await page.keyboard.press("ArrowRight"); // pick the right motor (C)
   assert.equal(await state("s.state.motor"), "C");
   await page.keyboard.press("ArrowUp");
@@ -808,55 +819,16 @@ try {
   await codeIs(program);
   ok("Reconnect lands paused at line 1 again; the code is kept");
 
-  // ------------------------------------------------------------ the look, switched in the settings
-  {
-    const other = look === "faceplate" ? "classic" : "faceplate";
-    const sheet = (l) => (l === "faceplate" ? "css/faceplate.css" : "css/app.css");
-    await page.click("[data-action=settings]");
-    assert.equal(await page.getAttribute(`[data-look-choice=${look}]`, "aria-pressed"), "true");
-    await page.click(`[data-look-choice=${other}]`);
-    await page.waitForFunction((href) => document.querySelectorAll("link[rel=stylesheet]").length === 1 && document.querySelector("#look-css")?.getAttribute("href") === href, sheet(other));
-    assert.equal(await page.getAttribute("html", "data-look"), other);
-    assert.equal(await page.evaluate(() => localStorage.getItem("runforge-look")), other);
-    assert.equal(await page.isVisible("[data-theme-choice=dark]"), other === "classic", "the Colors choice only in the classic look");
-    assert.equal(await state("s.state.phase"), "paused", "the hub stays connected: no reload");
-    await page.click(`[data-look-choice=${look}]`);
-    await page.waitForFunction((href) => document.querySelectorAll("link[rel=stylesheet]").length === 1 && document.querySelector("#look-css")?.getAttribute("href") === href, sheet(look));
-    await page.click("[data-action=settings-close]");
-    ok(`the look switches in the settings without a reload (${look} -> ${other} -> ${look}), and is remembered`);
-  }
-
-  // ------------------------------------------------------------ dark and light
-  if (look === "faceplate") {
-    // Faceplate is dark only: a saved light theme is kept for the classic look, not used.
-    await page.evaluate(() => localStorage.setItem("runforge-theme", "light"));
-    await page.emulateMedia({ colorScheme: "light" });
-    await page.reload();
-    await page.waitForSelector(".cl[data-line='2'] .num-tok");
-    assert.equal(await page.getAttribute("html", "data-theme"), "dark");
-    await page.click("[data-action=settings]");
-    assert.equal(await page.isVisible("[data-theme-choice=light]"), false, "no Colors choice");
-    await page.click("[data-action=settings-close]");
-    await page.evaluate(() => localStorage.removeItem("runforge-theme"));
-    await page.emulateMedia({ colorScheme: "dark" });
-    ok("faceplate is dark only: a saved light theme is ignored and the Colors choice is hidden");
-  } else for (const theme of ["dark", "light"]) {
-    await page.evaluate((t) => localStorage.setItem("runforge-theme", t), theme);
-    await page.reload();
-    await page.waitForSelector(".cl[data-line='2'] .num-tok");
-    assert.equal(await page.getAttribute("html", "data-theme"), theme);
-    await shot(`24-theme-set-${theme}`);
-  }
-  if (look !== "faceplate") {
+  // ------------------------------------------------------------ dark only
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.reload();
+  await page.waitForSelector(".cl[data-line='2'] .num-tok");
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(10, 20, 40)", "navy on a light-mode computer too");
   await page.click("[data-action=settings]");
-  await page.click("[data-theme-choice=dark]");
-  assert.equal(await page.getAttribute("html", "data-theme"), "dark");
-  assert.equal(await page.evaluate(() => localStorage.getItem("runforge-theme")), "dark");
-  await page.click("[data-theme-choice=auto]");
-  assert.equal(await page.evaluate(() => localStorage.getItem("runforge-theme")), null);
+  assert.equal(await page.$$eval("dialog[open] h3", (hs) => hs.some((x) => /colou?rs|look/i.test(x.textContent))), false, "no Colors or Look choice");
   await page.click("[data-action=settings-close]");
-  ok("dark and light themes: saved as runforge-theme, set on <html>, switchable in the settings");
-  }
+  await page.emulateMedia({ colorScheme: "dark" });
+  ok("dark only: a light-mode computer still gets the navy, and the settings have no Colors or Look");
 
   // ------------------------------------------------------------ Clear run
   await page.click("[data-action=connect]");
@@ -892,7 +864,7 @@ try {
   await page.click("[data-action=connect]");
   await pausedAt(0);
   assert.ok(await page.isVisible("[data-action=mark-spot]"), "Mark a spot shows in Steps with arcs on");
-  assert.match(await page.textContent("#key-hints"), /p\s*spot/);
+  assert.match(await page.textContent("#key-hints"), /p\s*mark a spot/);
 
   // zoom: small moves leave it alone; a move near the edge zooms out once, in a big jump
   const scale = () => page.evaluate(() => window.__runforge.map.scale());
@@ -1077,7 +1049,8 @@ try {
   assert.deepEqual(await sent(), [], "nothing moves when the robot has let go");
   ok("released: any number can change, and nothing moves");
 
-  // the key hints: never cut off at either width, big keycaps, each one a button
+  // the key hints: only keys with no button of their own; one row at 1366 and 1280 (1024 may
+  // wrap, never cut); big keycaps, each one a button. The code panel's buttons: one row.
   for (const [stage, prep] of [
     ["released", async () => {}],
     ["paused", async () => {
@@ -1089,39 +1062,53 @@ try {
   ]) {
     await prep();
     await until(`s.stage() === '${stage}'`);
-    for (const [w, h] of SIZES) {
+    const words = await page.textContent("#key-hints");
+    assert.match(words, /^←↑↓→\s*drive\s*\[\]\s*move size/, `${stage}: the four arrows are one group, "drive", then [ ] move size`);
+    assert.doesNotMatch(words, /nudge|turn|Enter|Space|continue|finish|one line|copy|clear|motor keys|run as/i, `${stage}: no key that has a button`);
+    for (const [w, h] of [[1366, 768], [1280, 720], [1024, 640]]) {
       await page.setViewportSize({ width: w, height: h });
       await page.waitForTimeout(150);
       const fit = await page.evaluate(() => {
         const row = document.querySelector("#key-hints");
         const box = row.getBoundingClientRect();
         const items = [...row.querySelectorAll(".hint-item")];
+        const tops = (els) => new Set(els.filter((el) => el.offsetParent).map((el) => Math.round(el.getBoundingClientRect().top))).size;
+        const head = document.querySelector(".code-head");
+        const toolbar = [...head.querySelectorAll(".tool, .clear-btn")].filter((el) => el.offsetParent);
         return {
           rowFits: row.scrollWidth <= row.clientWidth + 1,
           inside: items.every((el) => { const r = el.getBoundingClientRect(); return r.right <= box.right + 1 && r.left >= box.left - 1; }),
+          oneRow: tops(items) === 1,
           capHeight: document.querySelector("#key-hints .keycap").getBoundingClientRect().height,
           buttons: items.every((el) => el.matches("button") || el.querySelector("button")),
+          headOneRow: new Set(toolbar.map((el) => Math.round(el.getBoundingClientRect().bottom))).size === 1,
+          copyLast: toolbar.at(-1).dataset.action === "copy",
+          label: Boolean(head.querySelector(".code-title")) || /the code/i.test(head.textContent),
         };
       });
       assert.ok(fit.rowFits && fit.inside, `${stage} at ${w}x${h}: no hint is cut off`);
+      if (w >= 1280) assert.ok(fit.oneRow, `${stage} at ${w}x${h}: the key hints are one row`);
+      if (w >= 1280) assert.ok(fit.headOneRow && fit.copyLast, `${stage} at ${w}x${h}: the code panel's buttons are one row, Copy at the end`);
+      assert.ok(!fit.label, "no 'The code' label");
       assert.ok(fit.capHeight >= 24, `${stage} at ${w}x${h}: the keycaps are big (${fit.capHeight}px)`);
       assert.ok(fit.buttons, "every hint is a button");
     }
     await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
   }
   await shot("31-key-hints");
-  // clicking a hint does what its key does: f (Finish), then Enter (Run), then Enter (Finish)
-  await page.click("#key-hints [data-key=f]");
-  await atStart();
-  await page.keyboard.press("Delete"); // (nothing selected: Delete does nothing)
-  await page.click("#key-hints [data-key=Enter]"); // Run
-  await until("s.stage() === 'plotting'", 60000);
-  await page.click("#key-hints [data-key=Enter]"); // Finish
-  await atStart();
-  // and the arrow keycaps drive
+  // clicking a keycap does what its key does: ] (a bigger move size), then ↑ (drive)
+  const sizeBefore = await state("s.state.stepIndex");
+  await page.click("#key-hints [data-key=']']");
+  await until(`s.state.stepIndex === ${Math.min(sizeBefore + 1, 3)}`);
+  await page.click("#key-hints [data-key='[']");
+  await until(`s.state.stepIndex === ${sizeBefore}`);
+  const codeBefore = await state("s.code('steps').join('\\n')");
   await page.click("#key-hints [data-key=Up]");
-  await until("s.state.debug && s.state.phase === 'paused'", 20000);
-  ok("the key hints fit on screen at 1366 and 1024 (wrapping, not cut), the keycaps are big, and each is a button that does its key's job");
+  await idle();
+  assert.notEqual(await state("s.code('steps').join('\\n')"), codeBefore, "the ↑ keycap drove, and the code says so");
+  ok("the key hints: only keys without a button, one row at 1366 and 1280 (1024 wraps, not cut), big keycaps, each a button that does its key's job; the code panel's buttons are one row with no label");
+  await page.click("[data-action=finish]");
+  await atStart();
   await page.keyboard.press("Enter"); // the robot was on the launch spot: Run
   await until("s.stage() === 'plotting'", 60000);
   await page.keyboard.press("Enter"); // Finish

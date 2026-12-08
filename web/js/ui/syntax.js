@@ -1,7 +1,7 @@
 // A tiny Python highlighter for the lines RunForge writes (see "Code lines" in
 // DESIGN.md): names, .method calls, whole numbers, keyword arguments, True / False,
 // brackets and # comments. Anything else is plain text, so a half-typed line still shows.
-// Blues and whites only: the colors are in app.css (.tok-*).
+// Blues and whites only: the colors are in faceplate.css (.tok-*).
 
 const KEYWORDS = new Set(["True", "False", "None", "and", "or", "not", "if", "else", "for", "in", "def", "return", "import", "from", "while", "pass"]);
 

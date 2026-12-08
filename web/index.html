@@ -5,29 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RunForge</title>
   <meta name="description" content="Drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, and you iterate to perfect it.">
-  <meta name="theme-color" content="#0B1428">
-  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0A1428">
+  <meta name="color-scheme" content="dark">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="img/favicon-48.png" type="image/png" sizes="48x48">
   <link rel="apple-touch-icon" href="img/icon-192.png">
-  <!-- The look (DESIGN.md, "Looks"): ?look=faceplate or ?look=classic picks a stylesheet and
-       remembers it (localStorage runforge-look). Decided here, before first paint, so the other
-       look never flashes. js/ui/look.js swaps it later from the settings. -->
-  <script>
-    (function () {
-      var LOOKS = { classic: "css/app.css", faceplate: "css/faceplate.css" };
-      var look = "classic";
-      try {
-        var asked = new URLSearchParams(location.search).get("look");
-        if (asked in LOOKS) localStorage.setItem("runforge-look", asked);
-        var kept = localStorage.getItem("runforge-look");
-        if (kept in LOOKS) look = kept;
-      } catch (e) {}
-      document.documentElement.dataset.look = look;
-      document.write('<link rel="stylesheet" id="look-css" href="' + LOOKS[look] + '">');
-    })();
-  </script>
-  <noscript><link rel="stylesheet" href="css/app.css"></noscript>
+  <link rel="stylesheet" href="css/faceplate.css">
   <script type="module" src="js/ui/main.js"></script>
 </head>
 <body>
@@ -43,7 +26,7 @@
           <div id="map" class="map"></div>
           <div id="readout" class="readout" aria-live="off"></div>
         </div>
-        <div id="controls" class="controls" aria-label="Step size"></div>
+        <div id="controls" class="controls" aria-label="Move size"></div>
         <p id="key-hints" class="key-hints" aria-label="Keys"></p>
       </section>
       <section id="code" class="code-panel" aria-label="The code"></section>

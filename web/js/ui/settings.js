@@ -1,4 +1,4 @@
-// The settings (the gear icon): preferences only. Colors, inches or millimeters, smooth
+// The settings (the gear icon): preferences only. Inches or millimeters, smooth
 // arcs, and the names the copied code uses. Everything about the robot itself is in "Robot setup".
 // Every change is checked with validate() and saved at once when it's good; when it
 // isn't, the screen says what to fix and nothing is saved.
@@ -7,8 +7,6 @@ import { normalize, validate } from "../core/config.js";
 import { unitsOf } from "../core/units.js";
 import { openDialog } from "./dialogs.js";
 import { h, icon } from "./dom.js";
-import { LOOKS, lookNow, setLook } from "./look.js";
-import { THEMES, setTheme, themeSetting } from "./theme.js";
 
 const copy = (v) => JSON.parse(JSON.stringify(v));
 
@@ -66,48 +64,6 @@ export function openSettings(app, { errors = [] } = {}) {
     h("label", { class: "switch-row" }, arcs, h("span", {}, h("strong", {}, "Smooth arcs"), h("small", {}, "A second way to run the same path: one flowing drive with arc(), through the spots you mark with p. Worth it for a long path with gentle bends, where stopping to turn wastes time."))),
   );
 
-  // ---- dark or light (this browser only: not part of the setup file)
-  const THEME_WORDS = { auto: "Auto", dark: "Dark", light: "Light" };
-  const themeBar = h("div", { class: "segmented theme-switch", role: "group", "aria-label": "Colors" });
-  const drawTheme = () => {
-    const now = themeSetting();
-    themeBar.replaceChildren(
-      ...THEMES.map((t) =>
-        h("button", { type: "button", class: "seg", "data-theme-choice": t, "aria-pressed": String(t === now), onclick: () => (setTheme(t), drawTheme()) }, THEME_WORDS[t]),
-      ),
-    );
-  };
-  drawTheme();
-  const themeSection = h(
-    "section",
-    { class: "settings-section" },
-    h("h3", {}, "Colors"),
-    themeBar,
-    h("p", { class: "hint" }, "Auto is dark, unless this computer is set to light. Saved in this browser only."),
-  );
-
-  // ---- the look (a trial of two stylesheets; this browser only). Faceplate is dark only,
-  // so the Colors choice is hidden under it.
-  const LOOK_WORDS = { classic: "Classic", faceplate: "Faceplate" };
-  const lookBar = h("div", { class: "segmented look-switch", role: "group", "aria-label": "Look" });
-  const drawLook = () => {
-    const now = lookNow();
-    lookBar.replaceChildren(
-      ...Object.keys(LOOKS).map((l) =>
-        h("button", { type: "button", class: "seg", "data-look-choice": l, "aria-pressed": String(l === now), onclick: () => (setLook(l), drawLook()) }, LOOK_WORDS[l]),
-      ),
-    );
-    themeSection.hidden = now === "faceplate";
-  };
-  const lookSection = h(
-    "section",
-    { class: "settings-section" },
-    h("h3", {}, "Look"),
-    lookBar,
-    h("p", { class: "hint" }, "Two styles on trial: pick the one you like. Faceplate is dark only. Saved in this browser only."),
-  );
-  drawLook();
-
   // ---- inches or millimeters (part of the setup, so the exported file carries it)
   const unitsBar = h("div", { class: "segmented units-switch", role: "group", "aria-label": "Lengths in" });
   const drawUnits = () => {
@@ -144,8 +100,6 @@ export function openSettings(app, { errors = [] } = {}) {
     className: "wide settings",
     content: [
       errorBox,
-      lookSection,
-      themeSection,
       unitsSection,
       arcSection,
       names,

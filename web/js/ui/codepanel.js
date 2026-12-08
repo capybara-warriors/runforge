@@ -7,7 +7,7 @@
 //
 // Nothing is typed as code: the numbers in a line are quiet tokens. Click one (or e / F2
 // on the selected line) and it becomes a small number field: type, or Up / Down by the
-// step size, then Enter. The session checks the number; its words show under the line.
+// move size, then Enter. The session checks the number; its words show under the line.
 // While the robot is live only some lines can change (session.canChange()): the line it
 // has just done shows its numbers as "live" (changing one moves the robot), the lines it
 // drove before that are locked and say why when clicked.
@@ -36,7 +36,6 @@ export class CodePanel {
     this.view = null;
     this._key = "";
 
-    this.title = h("h2", { class: "code-title" }, "The code");
     this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Run as" });
     this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Run as Steps: one move at a time, the code you drive and change (s)", onclick: () => actions.setTab("steps") }, "Steps", h("kbd", {}, "s"));
     this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Run as Smooth arcs: the same path as one flowing drive (a)", onclick: () => actions.setTab("arc") }, "Smooth arcs", h("kbd", {}, "a"));
@@ -89,7 +88,9 @@ export class CodePanel {
     this.empty = h("p", { class: "code-empty" });
     this.scroll = h("div", { class: "code-scroll" }, this.list, this.empty);
     root.append(
-      h("div", { class: "code-head" }, h("div", { class: "code-title-row" }, this.title, this.runAs, this.clearBtn, this.copyBtn), this.toolbar),
+      // One row: Run / Step / Finish / Stop on the left, Clear run and Copy on the right; Run
+      // as between them when it fits, else alone on a second row (the CSS decides).
+      h("div", { class: "code-head" }, this.toolbar, this.runAs, this.clearBtn, this.copyBtn),
       this.arcNote,
       this.arcWarn,
       this.statusRow,
@@ -174,7 +175,7 @@ export class CodePanel {
       spellcheck: "false",
       autocomplete: "off",
       "aria-label": `Line ${i + 1}: ${UNIT_WORDS[nums[n].unit] || "number"}`,
-      title: "Type a number, or ↑ ↓ to change it by the step size. Enter keeps it, Esc puts it back.",
+      title: "Type a number, or ↑ ↓ to change it by the move size. Enter keeps it, Esc puts it back.",
     });
     const error = h("div", { class: "line-error", role: "alert" });
     const field = { i, n, unit: nums[n].unit, input, original, error, closing: false };
@@ -293,6 +294,18 @@ export class CodePanel {
 
   // ------------------------------------------------------------ drawing
 
+  // Run as (arcs on) joins the one row of buttons when it fits there; when it doesn't, it
+  // takes a second row of its own, so Clear run and Copy keep their place at the far end.
+  _fitHead() {
+    const runAs = this.runAs;
+    if (runAs.hidden) return;
+    if (!this._headWatch && window.ResizeObserver) (this._headWatch = new ResizeObserver(() => this._fitHead())).observe(this.root);
+    runAs.classList.remove("own-row");
+    const top = this.toolbar.getBoundingClientRect().top;
+    const off = (el) => Math.abs(el.getBoundingClientRect().top - top) > 2;
+    if (off(runAs) || off(this.copyBtn)) runAs.classList.add("own-row");
+  }
+
   // view: { lines, kind, arcs, debug: {cursor, current, status, jogged} | null, breaks: [i],
   //         editable, moving, status, empty, tools, canSwitch, canCopy, canClear,
   //         mark: null | {enabled}, arcWarn, rules: [canChange(i) result] | null,
@@ -353,6 +366,7 @@ export class CodePanel {
     for (const tab of [this.stepsTab, this.arcTab]) tab.disabled = !view.canSwitch && tab.getAttribute("aria-selected") !== "true";
     this.copyBtn.disabled = !view.canCopy;
     this.clearBtn.disabled = !view.canClear;
+    this._fitHead();
     setText(this.status, view.status || "");
     show(this.status, Boolean(view.status));
     show(this.statusRow, Boolean(view.status) || Boolean(view.mark));

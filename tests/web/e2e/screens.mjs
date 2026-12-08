@@ -1,9 +1,9 @@
-// Screenshots of the main screens in one look, for comparing the two looks side by side
-// (DESIGN.md, "Looks"). Not a test: it only drives the app and saves pictures.
+// Screenshots of the main screens, for a design review (DESIGN.md, "The look"). Not a test:
+// it only drives the app and saves pictures.
 //
-//   LOOK=faceplate SHOTS_DIR=/tmp/shots BASE_URL=http://localhost:8000/ node tests/web/e2e/looks.mjs
+//   SHOTS_DIR=/tmp/shots BASE_URL=http://localhost:8000/ node tests/web/e2e/screens.mjs
 //
-// Saves <screen>-<look>-<w>x<h>.png at 1440x900 and 1366x768, dark.
+// Saves <screen>-<w>x<h>.png at 1440x900 and 1366x768.
 
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -19,8 +19,7 @@ try {
 }
 
 const BASE = (process.env.BASE_URL || "http://localhost:8000/").replace(/\/?$/, "/");
-const LOOK = process.env.LOOK || "classic";
-const SHOTS = process.env.SHOTS_DIR || join(tmpdir(), "runforge-looks");
+const SHOTS = process.env.SHOTS_DIR || join(tmpdir(), "runforge-screens");
 const SIZES = [
   [1440, 900],
   [1366, 768],
@@ -30,15 +29,14 @@ mkdirSync(SHOTS, { recursive: true });
 const browser = process.env.PLAYWRIGHT_WS_ENDPOINT ? await playwright.chromium.connect(process.env.PLAYWRIGHT_WS_ENDPOINT) : await playwright.chromium.launch();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "bluetooth", { value: {}, configurable: true }));
-await context.addInitScript((look) => localStorage.setItem("runforge-look", look), LOOK);
 const page = await context.newPage();
-await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+await page.emulateMedia({ reducedMotion: "reduce" });
 
 async function shot(name) {
   for (const [w, h] of SIZES) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForTimeout(300);
-    await page.screenshot({ path: join(SHOTS, `${name}-${LOOK}-${w}x${h}.png`) });
+    await page.screenshot({ path: join(SHOTS, `${name}-${w}x${h}.png`) });
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   console.log("shot", name);
@@ -57,7 +55,7 @@ function answerFor(text) {
 
 try {
   await page.goto(BASE + "?fake=fast");
-  await page.evaluate((look) => (localStorage.clear(), localStorage.setItem("runforge-look", look)), LOOK);
+  await page.evaluate(() => localStorage.clear());
   await page.goto(BASE + "?fake=fast");
   await onStep("welcome");
   await shot("01-welcome");
@@ -140,7 +138,18 @@ try {
   await page.click("[data-action=settings]");
   await page.waitForSelector("dialog.settings[open]");
   await shot("11-settings");
-  await page.keyboard.press("Escape");
+
+  // Smooth arcs on, still paused (the Run as choice in the code panel, p in the keys), then
+  // motor keys.
+  await page.click("[data-field=arcs]");
+  await page.click("[data-action=settings-close]");
+  await until("s.config.arcs && s.stage() === 'paused'");
+  await shot("12-arcs-on");
+  await page.keyboard.press("m");
+  await until("s.state.keys === 'motor'");
+  await page.keyboard.press("ArrowUp");
+  await until("!s.state.jog.busy && !s.state.jog.waiting");
+  await shot("13-motor-keys");
 } finally {
   await browser.close();
 }

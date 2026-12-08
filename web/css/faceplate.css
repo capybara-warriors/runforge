@@ -1,13 +1,14 @@
-/* RunForge web, the Faceplate look: the flat instrument-panel house style, in a Warriors skin.
-   A trial beside css/app.css ("Classic"): the same markup, picked by ?look=faceplate (DESIGN.md,
-   "Looks"). The law, from the Faceplate skill: one type family plus its mono, one spacing scale,
-   ONE radius, ONE control height, flat (no gradients, shadows, glows, pills or hover lifts),
-   colour only for state, the one accent and drawn pictures. Dark only.
+/* RunForge web: the Faceplate house style (flat instrument panel), in a Warriors skin. The only
+   stylesheet; dark only. The law, from the Faceplate skill: one UI face plus one mono, one spacing
+   scale, ONE radius, ONE control height, flat (no gradients, shadows, glows, pills or hover lifts),
+   colour only for state, the one accent and drawn pictures.
 
-   Three places this app departs from the law on purpose:
+   Where this app departs from the law on purpose (DESIGN.md, "The look"):
    - The state band: a full-width solid status colour, so a kid reads HANDS OFF / READY /
      DRIVING / CARRY BACK from across the table. Flat, slim, square; its icon at text size.
    - The code panel's text stays large (it is the lesson); its chrome follows the law.
+   - The welcome and the first-run setup: large type and large touch targets, because kids
+     answer them from across a table. Still flat, square-cornered and in the palette.
    - The team's logo is a picture in its own round frame; the map, the dial and the robot
      pictures are drawings, in flat lines on the grid. */
 
@@ -17,13 +18,6 @@
   font-weight: 200 800;
   font-display: swap;
   src: url(../vendor/atkinson-hyperlegible/atkinson-hyperlegible-next-latin-wght-normal.woff2) format("woff2");
-}
-@font-face {
-  font-family: "Atkinson Hyperlegible Mono";
-  font-style: normal;
-  font-weight: 200 800;
-  font-display: swap;
-  src: url(../vendor/atkinson-hyperlegible/atkinson-hyperlegible-mono-latin-wght-normal.woff2) format("woff2");
 }
 
 /* ---------------------------------------------------------------- tokens */
@@ -39,14 +33,13 @@
   color-scheme: dark;
 }
 
-/* skin: Warriors. The team's deep navy, light Columbia blue and white. The face is Atkinson
-   Hyperlegible (Next, and its Mono for the code and every value), drawn by the Braille
-   Institute for telling letters apart at a glance: l, I and 1, O and 0, the digits. That is
-   this app's whole job: kids reading numbers and code from across a table. */
-:root,
-:root[data-theme] {
+/* skin: Warriors. The team's deep navy, light Columbia blue and white. The UI face is Atkinson
+   Hyperlegible Next, drawn by the Braille Institute for telling letters apart at a glance:
+   l, I and 1, O and 0, the digits. The code and every value use the platform's code editor
+   mono (Cascadia Mono, Consolas, Menlo/SF Mono through ui-monospace): narrow and familiar. */
+:root {
   --font: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --font-mono: ui-monospace, "Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace;
   --radius: 4px;
   --fs: 16px; --fs-sm: 15px; --fs-xs: 13px; --fs-2xs: 12px;   /* a step up: read from a distance */
   --fs-code: 17px;                                            /* the lesson: large on purpose */
@@ -63,8 +56,8 @@
   /* the state band: solid, flat; ink chosen for contrast on each */
   --band-crit: #c62f2b; --band-ok: #13803a; --band-info: #2f67a8; --band-warn: #f5a623;
   --band-ink: #ffffff; --band-ink-warn: #0a1428;
-  /* the step gauge, calm to hot: a 3px rule under each size */
-  --step-0: #8fb8dc; --step-1: #5e97cc; --step-2: #2f67a8; --step-3: var(--warn); --step-4: var(--crit);
+  /* the move sizes, calm to hot: each its own status hue (the drive keys' four skip 3) */
+  --step-0: var(--info); --step-1: var(--ok); --step-2: var(--warn); --step-3: var(--serious); --step-4: var(--crit);
   /* syntax: blues and whites, quieter than the text they colour */
   --tok-name: #ffffff; --tok-call: #9cc4ea; --tok-num: #ffffff; --tok-kw: #6f9fd8; --tok-kwarg: #a9c0db;
   --tok-punct: #7d92b4; --tok-comment: #7d92b4; --tok-str: #d2e2f3;
@@ -294,10 +287,11 @@ kbd {
 .banner[data-tone="red"] .battery[data-level="critical"] .battery-fill { background: var(--band-ink); }
 
 /* ---------------------------------------------------------------- the drive screen:
-   the map (the step strip under it) and the code, side by side */
+   the map (the move-size strip and the keys under it) and the code, side by side. The map
+   column is the wider one: its strip and key row stay on one line down to 1280 wide. */
 
 .drive {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: var(--s2);
+  display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); gap: var(--s2);
   padding: var(--s2); min-height: 0;
 }
 .drive-col { display: flex; flex-direction: column; gap: var(--s2); min-height: 0; min-width: 0; }
@@ -345,35 +339,30 @@ kbd {
   font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 500; color: var(--text);
 }
 
-/* the step strip */
+/* the move-size strip: the label, the sizes and Drive | Motor, on one row */
 .controls {
   flex: none; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2);
   background: var(--surface); border: 1px solid var(--grid); border-radius: var(--radius);
 }
 .controls[data-keys="motor"] { border-color: var(--warn); }
-.strip-row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
-.strip-label { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 48px; }
-.keys-hint { font-size: var(--fs-2xs); color: var(--muted); white-space: nowrap; }
-.keys-hint kbd { margin-right: 2px; }
-/* the sizes: a segmented strip; each size carries its gauge colour as a 3px rule */
-/* the sizes take the strip's first line (Drive / Motor wraps under them): each size has its
-   mm, the inches beside it, and the turn, in one line */
-.steps { flex: 1 1 calc(100% - 64px); }
+.strip-row { display: flex; align-items: center; gap: var(--s2); }
+.strip-label { flex: none; margin: 0 var(--s1); white-space: nowrap; }
+/* the sizes: a segmented strip; each size wears its own colour as a 3px rule under its
+   numbers, and the picked one is tinted with it */
+.steps { flex: 1 1 auto; min-width: 0; }
 .step {
   --c: var(--step-0);
-  flex: 1 1 auto; gap: 6px; padding: 0 var(--s1); border-bottom: 3px solid color-mix(in srgb, var(--c) 62%, var(--surface));
+  flex: 1 1 auto; gap: 6px; padding: 0 var(--s1); border-bottom: 3px solid var(--c);
   color: var(--text-2);
 }
 .step[data-level="1"] { --c: var(--step-1); }
 .step[data-level="2"] { --c: var(--step-2); }
 .step[data-level="3"] { --c: var(--step-3); }
 .step[data-level="4"] { --c: var(--step-4); }
-.step[aria-pressed="true"] { border-bottom-color: var(--c); }
-.step-text { display: inline-flex; align-items: baseline; gap: var(--s1); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
-.step-in { font-size: var(--fs-2xs); font-weight: 400; color: var(--muted); }
+.segmented .step[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 18%, var(--surface-alt)); color: var(--text); }
+.step-mm { font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.step-sub { font-size: var(--fs-sm); white-space: nowrap; }
 .step-sub::before { content: "·"; margin-right: 6px; color: var(--faint); }
-.step-in:empty { display: none; }
-.step-sub { font-size: var(--fs-sm); color: var(--text-2); }
 .step-sub:empty { display: none; }
 /* Drive or Motor keys: the motor keys are a mode, so they wear the warn colour */
 .keys-switch { flex: none; }
@@ -404,8 +393,10 @@ kbd {
 .hint-btn { display: inline-flex; align-items: center; gap: var(--s2); padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .hint-words { white-space: nowrap; color: var(--text-2); }
 .hint-btn:hover .hint-words { color: var(--text); }
+.hint-item:has(.hint-key) { gap: 2px; }
+.hint-item:has(.hint-key) .hint-words { margin-left: 6px; }
 .keycap {
-  display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 var(--s2);
+  display: inline-grid; place-items: center; min-width: 24px; height: 28px; padding: 0 6px;
   border: 1px solid #dce6f2; border-radius: var(--radius); background: #dce6f2; color: var(--accent-ink);
   font: 600 var(--fs-sm)/1 var(--font-mono); opacity: 1;
   transition: background-color var(--t), border-color var(--t);
@@ -420,21 +411,26 @@ kbd {
   background: var(--well); color: var(--text);
   border: 1px solid var(--grid); border-radius: var(--radius);
 }
-.code-head { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s2); background: var(--surface); border-bottom: 1px solid var(--grid); }
-.code-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); min-height: var(--h); }
-.code-title { margin: 0 var(--s2) 0 var(--s1); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: var(--track); text-transform: uppercase; color: var(--muted); }
-.run-as { margin-left: auto; display: flex; align-items: center; gap: var(--s2); }
+/* one row: the run buttons, Run as (with arcs on), then Clear run and Copy at the far end.
+   When Run as doesn't fit beside them it takes a second row of its own. */
+.code-panel { container-type: inline-size; }
+.code-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: var(--s2); background: var(--surface); border-bottom: 1px solid var(--grid); }
+.run-as { display: flex; align-items: center; gap: var(--s2); }
+.run-as.own-row { order: 1; flex-basis: 100%; }
 .code-tabs .seg { font-size: var(--fs-sm); }
 .code-tabs .seg kbd { margin-left: var(--s1); }
 
-.code-toolbar { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.code-toolbar { display: flex; gap: var(--s1); }
 .tool {
-  display: inline-flex; align-items: center; gap: var(--s2); height: var(--h); padding: 0 12px;
+  display: inline-flex; align-items: center; gap: 6px; height: var(--h); padding: 0 10px;
   border: 1px solid var(--grid-strong); border-radius: var(--radius); background: var(--surface-alt);
   color: var(--text); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
   transition: background-color var(--t), border-color var(--t), color var(--t);
 }
-.tool kbd { margin-left: var(--s1); }
+.tool kbd { margin-left: 2px; }
+/* the row has to hold Continue, Step, Finish, Clear run and Copy with their keys at 1280 wide:
+   the words and keys carry them, so only Run keeps its glyph */
+.code-head .tool:not(.tool-run) .icon, .clear-btn .icon { display: none; }
 .tool:hover:not(:disabled) { background: var(--raised); }
 .tool:disabled { opacity: .4; cursor: not-allowed; }
 /* the primary one (what Enter does) is the accent */
@@ -449,14 +445,13 @@ kbd {
 .tool-stop.armed:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 16%, var(--surface)); }
 /* Clear run: a destructive command, on the far side from Run; it asks first */
 .clear-btn {
-  margin-left: auto; display: inline-flex; align-items: center; gap: var(--s2); height: var(--h); padding: 0 12px;
+  margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: var(--h); padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--crit) 70%, var(--grid-strong)); border-radius: var(--radius); background: transparent;
   color: #ff8f88; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
   transition: background-color var(--t);
 }
 .clear-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 10%, var(--surface)); }
 .clear-btn:disabled { opacity: .35; cursor: not-allowed; }
-.run-as:not([hidden]) ~ .clear-btn { margin-left: 0; }
 .mark-btn {
   margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: var(--s1); height: var(--h-sm); padding: 0 var(--s2);
   border: 1px solid var(--grid-strong); border-radius: var(--radius); background: transparent;
@@ -840,7 +835,7 @@ body.onboarding-open .app { visibility: hidden; }
 /* the summary, which is also "Robot setup": a table of what the app believes */
 .summary-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--grid); border-radius: var(--radius); }
 .summary-list li {
-  display: grid; grid-template-columns: minmax(150px, .8fr) minmax(0, 2fr) auto; gap: 2px var(--s3); align-items: center;
+  display: grid; grid-template-columns: minmax(240px, .8fr) minmax(0, 2fr) auto; gap: 2px var(--s3); align-items: center;
   min-height: 40px; padding: var(--s1) var(--s2) var(--s1) var(--s3);
 }
 .summary-list li + li { border-top: 1px solid var(--grid); }
@@ -875,31 +870,85 @@ body.onboarding-open .app { visibility: hidden; }
 .gear-remove { margin-bottom: 0; }
 .gear-ratio { margin: 0; font-size: var(--fs); font-weight: 500; color: var(--text); }
 
+/* ---------------------------------------------------------------- the welcome and the setup, large
+   The one stated exception to the single control height and the 18px heading: kids answer
+   these screens from across a table, so the type and the targets are big. Still flat, square
+   cornered (the one radius) and in the Warriors palette. Robot setup (the summary, reopened
+   from the drive screen) shares the screens, so it is large too. */
+
+.onboarding { --fs: 18px; --fs-sm: 17px; --fs-xs: 15px; --fs-2xs: 13px; }
+.ob-card { width: min(960px, 100%); gap: var(--s4); padding: var(--s5) var(--s6); }
+/* the first-run setup: the pretend-robot badge sits in the card's corner, beside "Step 3 of 8",
+   not on a row of its own (Robot setup keeps it on its own row: its title row has a button there) */
+.ob-card[data-mode="flow"] > .ob-badge { position: absolute; top: var(--s5); right: var(--s6); margin: 0; }
+.ob-card h1 { font-size: clamp(26px, 2.6vw, 34px); line-height: 1.2; }
+.ob-card .lead { font-size: 20px; line-height: 1.45; }
+.ob-step-of { font-size: 17px; }
+.onboarding .btn { height: 44px; padding: 0 var(--s3); font-size: 17px; }
+.onboarding .btn.big { height: 52px; padding: 0 var(--s4); font-size: 19px; }
+.onboarding .btn.huge { height: 60px; padding: 0 var(--s5); font-size: 21px; font-weight: 600; }
+.onboarding .btn.big .icon, .onboarding .btn.huge .icon { width: 24px; height: 24px; }
+.onboarding .btn.small { height: 32px; padding: 0 12px; font-size: 15px; }
+.onboarding .text-input, .onboarding .num-input, .onboarding select { height: 48px; font-size: 20px; }
+
+/* the welcome: the logo and the name at a real size */
+.hero-logo { width: 152px; height: 152px; }
+.ob-hero { gap: var(--s4); }
+.wordmark.big { font-size: clamp(44px, 5vw, 64px); font-weight: 700; letter-spacing: -.01em; line-height: 1; }
+.ob-card .welcome-lines { font-size: 21px; line-height: 1.5; }
+
+/* "What moved?": big tiles, big words */
+.ob-port { font-size: 20px; }
+.answer { gap: 12px; padding: var(--s3) var(--s2); font-size: 18px; }
+.pic { width: 84px; height: 92px; }
+.sim-text { font-size: 18px; }
+
+/* the turn check */
+.dial { width: 250px; height: 250px; }
+.onboarding .btn.preset { height: 52px; font-size: 19px; }
+.dial-words { font-size: 22px; }
+
+@media (max-height: 800px) {
+  .ob-card { gap: var(--s3); padding: var(--s4) var(--s5); }
+  .ob-card[data-mode="flow"] > .ob-badge { top: var(--s4); right: var(--s5); }
+  .summary-list li { min-height: 36px; padding-top: 2px; padding-bottom: 2px; }
+  .ob-card h1 { font-size: 26px; }
+  .hero-logo { width: 120px; height: 120px; }
+  .onboarding .btn.huge { height: 52px; font-size: 20px; }
+  .pic { width: 64px; height: 70px; }
+  .answer { padding: 12px var(--s2); }
+  .dial { width: 210px; height: 210px; }
+  .onboarding .btn.preset { height: 46px; }
+}
+
 /* ---------------------------------------------------------------- smaller screens */
 
+@media (max-width: 1320px) {
+  .keys-switch .seg .icon { display: none; }
+  .keys-switch .seg { padding: 0 10px; }
+  .step-sub::before { margin-right: 4px; }
+  .step { gap: 4px; }
+}
 @media (max-width: 1200px) {
   .tool kbd, .clear-btn kbd, .mark-btn kbd { display: none; }
-  /* too narrow for a size on one line: the turn goes under the mm, and the strip grows */
-  .steps { height: auto; }
-  .step { flex-direction: column; gap: 0; padding: 2px var(--s1); line-height: 1.2; }
-  .step-sub::before { display: none; }
   .tool { padding: 0 var(--s2); }
 }
 @media (max-width: 1100px) {
   .key-hints { gap: var(--s1) var(--s2); }
+  /* too narrow for a size on one line: the turn goes under the mm, and the strip grows */
+  .steps { height: auto; }
+  .step { flex-direction: column; gap: 0; padding: 2px var(--s1); line-height: 1.2; }
+  .step-sub::before { display: none; }
+  .keys-switch kbd { display: none; }
   .top { padding: 0 12px; }
   .banner { padding: var(--s1) 12px; gap: 12px; }
   .banner-progress { width: 120px; }
   .drive { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .keys-switch .seg .icon, .keys-switch kbd { display: none; }
   .keys-switch .seg { padding: 0 var(--s2); }
-  .strip-label { min-width: 40px; }
   .readout { font-size: var(--fs-xs); max-width: calc(100% - 128px); }
   .code-panel { --gutter: 66px; --fs-code: 16px; }
-  .code-title-row:has(.run-as:not([hidden])) .code-title { display: none; }
   .code-tabs kbd { display: none; }
-  .run-as:not([hidden]) { margin-left: 0; }
-  .run-as:not([hidden]) ~ .clear-btn { margin-left: auto; }
 }
 @media (max-height: 700px) {
   .onboarding { padding: 12px var(--s3); }

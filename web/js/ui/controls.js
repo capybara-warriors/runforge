@@ -1,11 +1,10 @@
-// The driving strip under the map: the step size (the one control kids really use, so it
-// stays big enough to read), the drive keys / motor keys switch and, in motor keys, the
-// two attachment motors with their gears. Driving itself is the keyboard; under the strip
-// the key hints say which keys work right now, as big keycaps a kid can read and learn,
-// and each one is a button that does what its key does.
+// The driving strip under the map: the move size (how far one arrow press goes; the one
+// control kids really use, so it stays big enough to read) and the drive keys / motor keys
+// switch on one row and, in motor keys, the two attachment motors with their gears. Driving
+// itself is the keyboard; under the strip the key hints show the keys that have no button
+// of their own, as keycaps a kid can read and learn, each a button that does what its key does.
 
 import { MOTOR_STEPS, STEPS } from "../core/session.js";
-import { fmtLength } from "../core/units.js";
 import { openDialog } from "./dialogs.js";
 import { h, icon, setText, show } from "./dom.js";
 import { attachmentForm, gearsText } from "./gears.js";
@@ -27,14 +26,14 @@ export class Controls {
       h("button", { type: "button", class: "seg motor", "data-keys": "motor", title: "The arrows move an attachment motor (m)", onclick: () => a.setKeys("motor") }, icon("motor", 18), "Motor", h("kbd", {}, "m")),
     );
 
-    this.stepLabel = h("span", { class: "section-label" }, "Step");
-    this.steps = h("div", { class: "segmented steps", role: "group", "aria-label": "Step size" });
-    // as many buttons as the longer list (the motor steps); the drive keys use four
+    this.stepLabel = h("span", { class: "section-label strip-label" }, "Move size");
+    this.steps = h("div", { class: "segmented steps", role: "group", "aria-label": "Move size" });
+    // as many buttons as the longer list (the motor's five sizes); the drive keys use four
     this.stepButtons = [0, 1, 2, 3, 4].map((i) =>
       h(
         "button",
-        { type: "button", class: "seg step", "data-step": i, "data-level": i, onclick: () => a.setStep(i), title: `Step ${i + 1} (key ${i + 1}, or [ ])` },
-        h("span", { class: "step-text" }, h("span", { class: "step-mm" }), h("span", { class: "step-in" })),
+        { type: "button", class: "seg step", "data-step": i, "data-level": i, onclick: () => a.setStep(i), title: `Move size ${i + 1} (key ${i + 1}, or [ ])` },
+        h("span", { class: "step-mm" }),
         h("span", { class: "step-sub" }),
       ),
     );
@@ -43,7 +42,7 @@ export class Controls {
     this.motorCards = { D: this._motorCard("D", "Left arm"), C: this._motorCard("C", "Right arm") };
     this.motors = h("div", { class: "motors" }, this.motorCards.D.root, this.motorCards.C.root);
 
-    this.root.append(h("div", { class: "strip-row" }, h("div", { class: "strip-label" }, this.stepLabel, h("span", { class: "keys-hint" }, h("kbd", {}, "["), h("kbd", {}, "]"))), this.steps, this.keysSwitch), this.motors);
+    this.root.append(h("div", { class: "strip-row" }, this.stepLabel, this.steps, this.keysSwitch), this.motors);
   }
 
   _motorCard(port, label) {
@@ -84,7 +83,7 @@ export class Controls {
     form.focusName();
   }
 
-  // view: { hints: [{ keys: [[cap, action, name]], words }], units: "in" | "mm" }
+  // view: { hints: [{ keys: [[cap, action, name]], words }] }
   render(state, config, view) {
     this._state = state;
     const hasArms = Boolean(config.attachments?.left || config.attachments?.right);
@@ -93,17 +92,15 @@ export class Controls {
     show(this.keysSwitch, hasArms);
     for (const b of this.keysSwitch.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.keys === (motor ? "motor" : "drive")));
 
-    // The same five buttons show mm · degrees, or motor degrees.
+    // The same five buttons show mm · degrees, or motor degrees. Always mm, because that is
+    // what the code says (in inches too: a mm ruler or the sum does the rest). Each size
+    // wears its own colour, calm to hot: the drive keys' four skip the motor's middle one.
     const stepIndex = motor ? state.motorStepIndex : state.stepIndex;
-    setText(this.stepLabel, motor ? "Motor step" : "Step");
-    // The steps stay in mm, because that is what the code says; in inches the inch
-    // equivalent is beside it, small.
-    const inches = view.units === "in" && !motor;
     this.stepButtons.forEach((b, i) => {
-      show(b, motor ? i < MOTOR_STEPS.length : i < STEPS.length); // four drive steps, five motor steps
+      show(b, motor ? i < MOTOR_STEPS.length : i < STEPS.length); // four drive sizes, five motor sizes
       if (!motor && i >= STEPS.length) return;
+      b.dataset.level = motor ? i : [0, 1, 2, 4][i];
       setText(b.querySelector(".step-mm"), motor ? `${MOTOR_STEPS[i]}°` : `${STEPS[i][0]} mm`);
-      setText(b.querySelector(".step-in"), inches ? `≈ ${fmtLength(STEPS[i][0], "in")}` : "");
       setText(b.lastChild, motor ? "" : `${STEPS[i][1]}°`);
       b.setAttribute("aria-label", motor ? `${MOTOR_STEPS[i]} degrees` : `${STEPS[i][0]} mm · ${STEPS[i][1]} degrees`);
       b.setAttribute("aria-pressed", String(i === stepIndex));

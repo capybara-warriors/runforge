@@ -4,7 +4,7 @@
 //   python3 -m http.server -d web 8000     (in another terminal)
 //   node tests/web/e2e/setup.mjs
 //
-// BASE_URL, PLAYWRIGHT_WS_ENDPOINT, SHOTS_DIR, LOOK as in run.mjs.
+// BASE_URL, PLAYWRIGHT_WS_ENDPOINT, SHOTS_DIR as in run.mjs.
 //
 // Headless Chromium has no Web Bluetooth, so the main context pretends it has
 // (navigator.bluetooth = {}); the unsupported-browser checks use contexts without it.
@@ -28,9 +28,6 @@ try {
 }
 
 const BASE = (process.env.BASE_URL || "http://localhost:8000/").replace(/\/?$/, "/");
-const LOOK = process.env.LOOK || "";
-// The look is kept in localStorage: set it before every load, so clearing storage keeps it.
-const withLook = async (context) => (LOOK && (await context.addInitScript((look) => localStorage.setItem("runforge-look", look), LOOK)), context);
 const SHOTS = process.env.SHOTS_DIR || join(tmpdir(), "runforge-shots");
 const SIZES = [
   [1366, 768],
@@ -52,15 +49,11 @@ let page;
 const pageErrors = [];
 
 async function shot(name) {
-  for (const scheme of ["dark", "light"]) {
-    await page.emulateMedia({ colorScheme: scheme });
-    for (const [w, h] of SIZES) {
-      await page.setViewportSize({ width: w, height: h });
-      await page.waitForTimeout(200);
-      await page.screenshot({ path: join(SHOTS, `s${name}-${scheme}-${w}x${h}.png`) });
-    }
+  for (const [w, h] of SIZES) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: join(SHOTS, `s${name}-${w}x${h}.png`) });
   }
-  await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
 }
 
@@ -117,15 +110,19 @@ async function wiggleAll(first = "") {
           color: getComputedStyle(again).backgroundColor,
           border: getComputedStyle(again).borderTopColor,
           primary: getComputedStyle(document.querySelector(".answer")).backgroundColor,
+          againHeight: again.getBoundingClientRect().height,
+          answerFont: parseFloat(getComputedStyle(document.querySelector(".answer")).fontSize),
+          answerHeight: document.querySelector(".answer").getBoundingClientRect().height,
         };
       });
       assert.ok(order.beforeAnswers, "Wiggle it again comes before the answers");
       assert.ok(order.foundAfter, "found so far comes after the answers");
-      if (LOOK === "faceplate") {
-        // the house style keeps state colors off fills: an amber outline, an amber glyph
-        assert.equal(order.border, "rgb(250, 178, 25)", "Wiggle it again is outlined in amber");
-        assert.notEqual(order.color, order.primary, "and is not colored like an answer");
-      } else assert.equal(order.color, "rgb(245, 158, 11)", "Wiggle it again is amber");
+      // the house style keeps state colors off fills: an amber outline, an amber glyph
+      assert.equal(order.border, "rgb(250, 178, 25)", "Wiggle it again is outlined in amber");
+      assert.notEqual(order.color, order.primary, "and is not colored like an answer");
+      // the setup is read from across a table: big targets and big words (DESIGN.md, "The look")
+      assert.ok(order.againHeight >= 48, `Wiggle it again is big (${order.againHeight}px)`);
+      assert.ok(order.answerFont >= 18 && order.answerHeight >= 120, `the answers are big (${order.answerFont}px type, ${order.answerHeight}px tall)`);
       await page.click("[data-action=ob-wiggle-again]");
       await page.waitForSelector(".answer:not([disabled])");
       await shot(first);
@@ -147,7 +144,7 @@ try {
     ["no Web Bluetooth (Safari, Firefox)", {}],
     ["a tablet", { userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1", hasTouch: true }],
   ]) {
-    const bare = await withLook(await browser.newContext({ viewport: { width: 1366, height: 768 }, ...options }));
+    const bare = await browser.newContext({ viewport: { width: 1366, height: 768 }, ...options });
     if (options.userAgent) await bare.addInitScript(() => Object.defineProperty(Navigator.prototype, "bluetooth", { value: {}, configurable: true }));
     page = await bare.newPage();
     page.on("pageerror", (e) => pageErrors.push(e.message));
@@ -165,7 +162,7 @@ try {
     ok(`${what}: the big red warning is at the top of the welcome as it loads${options.userAgent ? "" : ", and Try it without a robot still drives"}`);
   }
 
-  const context = await withLook(await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true }));
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
   await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "bluetooth", { value: {}, configurable: true }));
   page = await context.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));

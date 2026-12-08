@@ -19,7 +19,7 @@ import { loadSong, pickSong, saveSong } from "./songs.js";
 
 export { JOG_SPEED, NUDGE_TOLERANCE, RUN_SPEED };
 
-// Arrow-key step sizes: (mm, degrees) for one press; 25 mm · 10° to begin with. Nothing
+// Arrow-key move sizes: (mm, degrees) for one press; 25 mm · 10° to begin with. Nothing
 // smaller than 10 mm · 5°: on a real robot a 1° turn is about 1 mm at the wheel, inside
 // the gear lash, and a move that small may land inside the drive base's tolerance
 // without moving at all.
@@ -869,7 +869,7 @@ export class Session {
     this._say(
       this._paused() ? this._idleCallout() : null,
       keys === "motor"
-        ? "Motor keys: left and right pick a motor, up and down turn it one step."
+        ? "Motor keys: left and right pick a motor, up and down turn it by the move size."
         : "Drive keys: the arrows drive the robot again.",
     );
   }
@@ -890,7 +890,7 @@ export class Session {
     );
   }
 
-  // Turn the picked attachment motor one step: +1 = "up", -1 = "down".
+  // Turn the picked attachment motor by the move size: +1 = "up", -1 = "down".
   async nudge(sign) {
     if (!this._canDrive()) return;
     const port = this.state.motor;
@@ -1269,7 +1269,7 @@ export class Session {
         : "The arrow keys write the code. Press Enter to Finish: the robot lets go, so you can carry it back.";
     }
     if (stage === "start") return "Robot on the launch spot? Enter runs the code, Space does one line.";
-    return `Paused before line ${dbg.cursor + 1}. The arrow keys nudge the robot and write it into the code. Enter carries on, Space does one line.`;
+    return `Paused before line ${dbg.cursor + 1}. The arrow keys drive the robot and write it into the code. Enter carries on, Space does one line.`;
   }
 
   // The code or the cursor changed while it waits: say where the robot is now.

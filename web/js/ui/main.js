@@ -8,7 +8,6 @@
 //   ?fake        the pretend hub everywhere (onboarding too), real localStorage
 //   ?fake=fast   the same, 20x faster (the end-to-end tests)
 
-import "./theme.js"; // first: the page gets its colors before anything draws
 import { INTERNAL_NAMES, simulate } from "../core/codegen.js";
 import * as configStore from "../core/config.js";
 import { lineMotion } from "../core/lines.js";
@@ -208,7 +207,7 @@ function useHubMessage() {
   }
 }
 
-// How far Up / Down moves a number in the number field: the step size for distances and
+// How far Up / Down moves a number in the number field: the move size for distances and
 // turns, round steps for the rest. It changes the field, not the robot.
 function nudgeSize(unit) {
   const [mm, deg] = STEPS[session.state.stepIndex] || STEPS[0];
@@ -510,54 +509,40 @@ function toolsFor(stage, count, connected) {
   }
 }
 
-// The key hints: what the keys do right now, short, each a button that does what its
-// key does. [{ keys: [[cap, action, name]], words }]
+// The key hints: the keys that work right now and have no button showing them (Enter,
+// Space, f, x, c, n, m, s and a sit on their buttons), short, each a button that does what
+// its key does. The four arrows are one group: "drive" (turning is implied), or what they
+// do in motor keys. [{ keys: [[cap, action, name]], words }]
 const key = (cap, action, name = cap) => [cap, action, name];
-function keyHints(stage, motorKeys, count) {
-  const arcs = session.config.arcs;
-  const code = count > 0;
+function keyHints(stage, motorKeys) {
   const go = (dir) => () => actions.move(dir);
-  let arrows = motorKeys
-    ? [{ keys: [key("←", go("left"), "Left"), key("→", go("right"), "Right")], words: "pick a motor" }, { keys: [key("↑", go("forward"), "Up"), key("↓", go("back"), "Down")], words: "turn it" }]
-    : [{ keys: [key("↑", go("forward"), "Up"), key("↓", go("back"), "Down")], words: stage === "paused" ? "nudge" : "drive" }, { keys: [key("←", go("left"), "Left"), key("→", go("right"), "Right")], words: "turn" }];
-  if (kindNow() === "arc" && stage === "paused") arrows = []; // the middle of an arcs run: the arrows change the Steps
-  const one = (cap, action, words, name) => ({ keys: [key(cap, action, name)], words });
-  const enter = (words) => one("Enter", () => actions.main(), words);
-  const space = (words) => one("Space", () => actions.step(), words);
+  const arrows = {
+    keys: [key("←", go("left"), "Left"), key("↑", go("forward"), "Up"), key("↓", go("back"), "Down"), key("→", go("right"), "Right")],
+    words: motorKeys ? "pick and turn a motor" : "drive",
+  };
+  const size = { keys: [key("[", () => actions.stepBy(-1)), key("]", () => actions.stepBy(1))], words: "move size" };
+  // the middle of an arcs run: the arrows would change the Steps, so they are off
+  const driving = kindNow() === "arc" && stage === "paused" ? [] : [arrows, size];
+  const one = (cap, action, words) => ({ keys: [key(cap, action)], words });
   const extras = [
     one("u", () => actions.undo(), "undo"),
     one("#", () => actions.note(), "note"),
-    arcs && kindNow() === "steps" && !motorKeys && one("p", () => actions.mark(), "spot"),
-    hasArms() && one("m", () => actions.toggleKeys(), motorKeys ? "drive keys" : "motor keys"),
+    session.config.arcs && kindNow() === "steps" && !motorKeys && one("p", () => actions.mark(), "mark a spot"),
   ];
-  const runAs = arcs && { keys: [key("s", () => actions.setTab("steps")), key("a", () => actions.setTab("arc"))], words: "run as" };
-  let hints;
   switch (stage) {
     case "released":
-      hints = [code && enter("run"), code && space("one line"), ...arrows, code && one("c", () => actions.copy(), "copy"), code && one("n", () => actions.clearRun(), "clear"), runAs];
-      break;
+      return driving;
     case "start":
-      hints = [code && enter("run"), code && space("one line"), ...arrows, ...extras, runAs];
-      break;
     case "paused":
-      hints = [enter("continue"), space("one line"), one("f", () => actions.finish(), "finish"), ...arrows, ...extras, runAs];
-      break;
     case "plotting":
-      hints = [enter("finish"), ...arrows, ...extras, runAs];
-      break;
+      return [...driving, ...extras].filter(Boolean);
     case "running":
-      hints = [one("x", () => actions.stop(), "stop"), space("pause")];
-      break;
     case "sending":
-      hints = [one("x", () => actions.stop(), "stop")];
-      break;
     case "ending":
-      hints = [];
-      break;
+      return [];
     default:
       return [{ keys: [], words: "Connect the hub to drive." }];
   }
-  return hints.filter(Boolean);
 }
 
 // The line under the toolbar. The line number comes from the debugger, now, and only here.
@@ -615,7 +600,7 @@ function render() {
   if (!driving) setText(readout, poseText(pose, unitsOf(cfg)));
 
   const stage = session.stage();
-  controls.render(state, cfg, { hints: keyHints(stage, motorKeys, lines.length), units: unitsOf(cfg) });
+  controls.render(state, cfg, { hints: keyHints(stage, motorKeys) });
 
   const flash = kind === "steps" ? jogFlash(d) : null;
   ui.prevSteps = session.code("steps");
