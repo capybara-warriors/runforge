@@ -22,6 +22,7 @@ const PRECACHE = [
   "js/core/programs.js",
   "js/core/session.js",
   "js/core/setup_flow.js",
+  "js/core/units.js",
   "js/core/songs.js",
   "js/hub/base.js",
   "js/hub/ble.js",
