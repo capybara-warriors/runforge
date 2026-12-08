@@ -13,7 +13,14 @@ import {
   newDraft,
   nextPortToWiggle,
   swapDriveSides,
+  TURN_DEG,
+  browserProblem,
+  calibrationDrive,
+  facingWords,
+  sizeChange,
+  turnTotal,
 } from "../../web/js/core/setup_flow.js";
+import { toMm } from "../../web/js/core/units.js";
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
@@ -249,4 +256,90 @@ test("driveReady and nextPortToWiggle", () => {
   d = applyWiggleAnswer(d, "C", "attachment-left");
   d = applyWiggleAnswer(d, "D", "attachment-right");
   assert.equal(nextPortToWiggle(["A", "B", "C", "D", "E"], d, ["A", "B", "C", "D"]), null, "every job has a motor");
+});
+
+describe("the browser", () => {
+  const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+  test("Chrome or Edge on a laptop or Chromebook: fine", () => {
+    assert.equal(browserProblem({ userAgent: chrome, bluetooth: {}, maxTouchPoints: 0 }), null);
+    assert.equal(browserProblem({ userAgent: "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) Chrome/131.0", bluetooth: {}, maxTouchPoints: 10 }), null, "a touchscreen Chromebook is a laptop");
+  });
+  test("no Web Bluetooth: Safari, Firefox", () => {
+    assert.equal(browserProblem({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15", maxTouchPoints: 0 }), "bluetooth");
+    assert.equal(browserProblem({ userAgent: "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0" }), "bluetooth");
+    assert.equal(browserProblem(undefined), "bluetooth");
+  });
+  test("phones and tablets, even with Web Bluetooth", () => {
+    assert.equal(browserProblem({ userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/131.0 Mobile Safari/537.36", bluetooth: {} }), "mobile");
+    assert.equal(browserProblem({ userAgent: chrome, bluetooth: {}, userAgentData: { mobile: true } }), "mobile");
+    assert.equal(browserProblem({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" }), "mobile");
+    assert.equal(browserProblem({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/17.0 Safari/605.1.15", maxTouchPoints: 5 }), "mobile", "an iPad calls itself a Mac");
+  });
+});
+
+describe("the turn check: the dial's angle -> degrees turned -> wheel spacing", () => {
+  test("4 whole turns, give or take the dial", () => {
+    assert.equal(TURN_DEG, 1440);
+    assert.equal(turnTotal(0), 1440);
+    assert.equal(turnTotal(-20), 1420);
+    assert.equal(turnTotal(90), 1530);
+    assert.equal(turnTotal(-180), 1260, "half a turn short");
+    assert.equal(turnTotal(180), 1620, "half a turn past faces the same way, but the team said past");
+    assert.equal(turnTotal(-400), 1260, "the dial stops at half a turn");
+  });
+  test("did it do all 4 turns? decides the angles more than half a turn off", () => {
+    // stopped before the 4th turn was done: "a quarter past" is a quarter past the 3rd
+    assert.equal(turnTotal(90, "short"), 1170);
+    assert.equal(turnTotal(-90, "short"), 1350, "short of the 4th, as it says");
+    // kept going into a 5th: "a quarter short" is short of the 5th
+    assert.equal(turnTotal(-90, "more"), 1710);
+    assert.equal(turnTotal(30, "more"), 1470);
+  });
+  test("under-turned means the wheel spacing goes UP; over-turned, down; spot on, unchanged", () => {
+    const short = calibratedAxle(128, TURN_DEG, turnTotal(-20));
+    const past = calibratedAxle(128, TURN_DEG, turnTotal(20));
+    assert.ok(short > 128, `short: ${short}`);
+    assert.ok(past < 128, `past: ${past}`);
+    assert.equal(short, 129.8);
+    assert.equal(calibratedAxle(128, TURN_DEG, turnTotal(0)), 128);
+    assert.deepEqual(sizeChange(128, calibratedAxle(128, TURN_DEG, turnTotal(0)), "mm"), { same: true, before: "128 mm", after: "128 mm" });
+    // A spacing so wrong it stopped 3/4 of a turn short: the count answer makes it possible.
+    assert.equal(calibratedAxle(112, TURN_DEG, turnTotal(90, "short")), 137.8);
+  });
+  test("the second spin after calibrating: back where it started says so plainly", () => {
+    // The trap from the first real drive: 1260 typed, then a re-check that was spot on,
+    // showed "128 mm -> 128 mm" as if it had changed.
+    const first = calibratedAxle(112, TURN_DEG, turnTotal(-180));
+    assert.equal(first, 128);
+    const again = calibratedAxle(first, TURN_DEG, turnTotal(0));
+    assert.ok(sizeChange(first, again, "mm").same);
+    assert.ok(sizeChange(first, again, "in").same);
+  });
+  test("a change shows with enough precision to see it, in the team's units", () => {
+    assert.deepEqual(sizeChange(128, 129.8, "mm"), { same: false, before: "128 mm", after: "129.8 mm" });
+    assert.deepEqual(sizeChange(56, 55.1, "in"), { same: false, before: "2.20 in", after: "2.17 in" });
+    assert.ok(sizeChange(56, 56.04, "mm").same, "rounding is not a change");
+  });
+  test("the dial in words", () => {
+    assert.equal(facingWords(0), "back where it started");
+    assert.equal(facingWords(-90), "a quarter turn short");
+    assert.equal(facingWords(90), "a quarter turn past");
+    assert.equal(facingWords(-180), "half a turn short");
+    assert.equal(facingWords(25), "25° past");
+    assert.equal(facingWords(-5), "5° short");
+  });
+});
+
+describe("the wheel check in inches", () => {
+  test("drives a round 20 in (508 mm), or 500 mm", () => {
+    assert.equal(calibrationDrive("in"), 508);
+    assert.equal(calibrationDrive("mm"), 500);
+  });
+  test("a fraction typed: 19 1/2 in -> a smaller wheel", () => {
+    const real = toMm("19 1/2", "in");
+    assert.ok(Math.abs(real - 495.3) < 1e-9);
+    assert.equal(calibratedWheel(56, calibrationDrive("in"), real), 54.6);
+    assert.equal(calibratedWheel(56, calibrationDrive("in"), toMm("20", "in")), 56, "exactly 20 in: unchanged");
+    assert.equal(calibratedWheel(56, calibrationDrive("in"), toMm("20.5", "in")), 57.4);
+  });
 });

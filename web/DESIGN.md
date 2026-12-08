@@ -97,7 +97,9 @@ Absolute turns need Pybricks 4.0 or newer (they arrived in 4.0.0b5).
 
 ```
 laptop -> hub                               hub -> laptop
-                                            PORTS ABDF     the ports with a motor plugged in
+                                            PORTS ABDF     the ports with a motor plugged in (Motor() raises
+                                                           OSError ENODEV on an empty port and on a sensor,
+                                                           so those are left out)
                                             SETUP READY
 W A 180       turn the motor on port A      OK
               180 degrees, clockwise
@@ -105,7 +107,7 @@ D A ccw B cw 56 112   build a drive base    OK   (ERR text if it could not)
               (left port, direction, right
               port, direction, wheel, axle),
               gyro off
-F 500         drive straight                AT distance angle
+F 500         drive straight (508 = 20 in)  AT distance angle
 T 1440        turn                          AT distance angle
 Q                                           DONE
 ```
@@ -234,6 +236,7 @@ One JSON object, saved in the browser's `localStorage` and exported or imported 
   arcs: false,
   savedAttachments: [{ name: "lift arm", gears: [12, 36] }],
   measured: { motors: true, wheel: false, axle: false },  // what the team has checked on the real robot
+  units: "in" | "mm" | null, // what people measure and read in; null = the browser's language (unitsOf() in units.js)
 }
 ```
 
@@ -259,3 +262,17 @@ ratioWords(gears)                 // "the arm turns 3 times slower than the moto
 ```
 
 `measured.motors` is set when the wiggle-and-ask answers are in, `measured.wheel` / `measured.axle` when that calibration drive is done; skipping a step leaves its flag false and the summary says so.
+
+`units` only changes what people read and type (the calibration, the summary's sizes, `sizeText()`); the setup's sizes and the code are always mm. It is picked on the Wheel size step, in the summary (its own row, "Lengths in") and in the settings, and travels in the exported file.
+
+## The welcome and the guided setup (`js/ui/onboarding.js`, `js/core/setup_flow.js`)
+
+Round 7 changes, from the first drive on a real hub:
+
+- **One look.** The pixel art is gone. The team's logo (their watercolor capybara, lettering removed, on a round cream badge so it sits cleanly on both themes) and a "RunForge" wordmark in the UI typeface are drawn by `js/ui/brand.js` for both the welcome and the top bar. Files: `img/logo-512.webp` (welcome, manifest), `img/logo-128.webp` (top bar), `img/icon-192.png` (manifest, apple-touch), `img/favicon-48.png`; about 60 KB in all. They were cut from the team's logo JPEG with Pillow: an ink mask against the paper color, connected components, keeping only those that reach above the lettering (the letters never touch the capybara), un-premultiplied against the paper, then composited onto a flat cream disc.
+- **Welcome copy** is exactly two sentences, each its own line (`.welcome-line`, `nowrap` from 1024 px up; the e2e checks each is one line at 1366 and 1024).
+- **Unsupported browser.** `browserProblem(navigator)` is `"mobile"` (phone or tablet, iPadOS included), `"bluetooth"` (no `navigator.bluetooth`: Safari, Firefox) or null. When it is set, the welcome opens with a big red "RunForge needs Chrome or Edge on a laptop or Chromebook" and one line of why. "Try it without a robot" still works.
+- **What moved?** "Wiggle it again" is amber, beside the port, above the answers. Below the answers, quiet: which ports have a motor and which don't ("Motors on B, C, D, F. Nothing to set up on A, E: they are empty or hold a sensor."), and "Found so far".
+- **Wheel size.** Tape at the robot's front, drive, measure from the tape to its front (with a picture). It drives 500 mm, or a round 20 in (`calibrationDrive(units)`); inches accept decimals and fractions (`toMm`). The direction check drives 100 mm or 4 in.
+- **Turns.** The robot spins `TURN_DEG` (1440) to the right. Nobody types degrees turned: a dial (drag, click, arrow keys 5° / Shift 1°, Home) or big presets (back where it started; a bit, a quarter, half a turn short or past) or a typed angle with short/past say which way it faces now, -180..180 clockwise (minus = short). Before the spacing has ever been measured, "Did it do all 4 turns?" comes first ("about" / "short" / "more"), because a guessed spacing can be off by more than half a turn. `turnTotal(angle, count)` gives the degrees really turned; `calibratedAxle()` the new spacing (short = the spacing goes UP).
+- **Results** use `sizeChange(before, after, units)`: unchanged at the precision shown says "Spot on: … stays 128 mm", with no arrow and nothing struck through; a change shows to 0.1 mm or 0.01 in, enough to see it.

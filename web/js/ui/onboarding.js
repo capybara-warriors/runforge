@@ -11,11 +11,26 @@
 // does, the Session's gate is closed, so the Session doesn't hear the setup program.
 
 import * as store from "../core/config.js";
-import { SetupProbe, applyWiggleAnswer, driveReady, flipBothDrive, newDraft, nextPortToWiggle, swapDriveSides } from "../core/setup_flow.js";
+import {
+  SetupProbe,
+  TURN_DEG,
+  applyWiggleAnswer,
+  browserProblem,
+  calibrationDrive,
+  driveReady,
+  facingWords,
+  flipBothDrive,
+  newDraft,
+  nextPortToWiggle,
+  sizeChange,
+  swapDriveSides,
+  turnTotal,
+} from "../core/setup_flow.js";
+import { MM_PER_INCH, fmtLength, toMm, unitsOf } from "../core/units.js";
+import { logo, wordmark } from "./brand.js";
 import { confirmBox, toast } from "./dialogs.js";
 import { download, h, icon, pickFile, svg } from "./dom.js";
 import { attachmentForm, gearsText } from "./gears.js";
-import { pixelCanvas, spritePixels, titlePixels } from "./pixelart.js";
 
 const copy = (v) => JSON.parse(JSON.stringify(v));
 
@@ -29,9 +44,9 @@ const ANSWERS = [
   ["nothing", "Nothing moved"],
 ];
 
-const DRIVE_MM = 500;
-const TURN_DEG = 1440;
-const CHECK_MM = 100;
+// The direction check: a short drive, a round number in either units (4 in or 100 mm).
+const checkMm = (units) => (units === "in" ? 4 * MM_PER_INCH : 100);
+const PORTS = ["A", "B", "C", "D", "E", "F"];
 
 // The spine: the setup's steps in order, with the names kids see.
 const SPINE = [
@@ -50,6 +65,8 @@ const OPTIONAL = new Set(["wheel", "turn", "attachments"]);
 const PART_OF = { ask: "motors", nomotors: "motors", nowheels: "motors" };
 // Steps that drive the robot: after a reload the hub must be connected again first.
 const NEEDS_HUB = new Set(["motors", "check", "wheel", "turn"]);
+// Screens only a summary row's Change opens, with their name for "Changing: ...".
+const CHANGE_ONLY = { units: "Units" };
 // Where Back goes in the setup.
 const BACK = { connect: "welcome", name: "connect", motors: "name", ask: "motors", nomotors: "motors", nowheels: "motors", check: "motors", wheel: "check", turn: "wheel", attachments: "turn", summary: "attachments" };
 
@@ -81,6 +98,138 @@ function picture(answer) {
   return svg("svg", { viewBox: "0 0 80 88", class: "pic", "aria-hidden": "true" }, ...parts);
 }
 
+// The wheel-size drive from above: tape at the robot's front, the robot drives, and the
+// measurement is from the tape to where its front stopped.
+function tapePicture(distance) {
+  const robot = (x, cls) => [
+    svg("rect", { x: x + 18, y: 18, width: 26, height: 9, rx: 3, class: cls === "tape-ghost" ? "tape-ghost" : "tape-wheel" }),
+    svg("rect", { x: x + 18, y: 69, width: 26, height: 9, rx: 3, class: cls === "tape-ghost" ? "tape-ghost" : "tape-wheel" }),
+    svg("rect", { x, y: 26, width: 64, height: 44, rx: 6, class: cls }),
+    svg("path", { d: `M${x + 64} 40 l8 8 l-8 8 z`, class: cls === "tape-ghost" ? "tape-ghost" : "pic-nose-side" }),
+  ];
+  return svg(
+    "svg",
+    { viewBox: "0 0 380 120", class: "tape-pic", role: "img", "aria-label": `Tape at the front of the robot; it drives ${distance}; measure from the tape to its front` },
+    ...robot(36, "tape-ghost"),
+    svg("rect", { x: 106, y: 10, width: 9, height: 76, rx: 2, class: "tape-strip" }),
+    svg("text", { x: 110, y: 8, class: "tape-label", "text-anchor": "middle" }, "tape"),
+    svg("path", { d: "M150 48 h70 m-10 -8 l10 8 l-10 8", class: "pic-arrow" }),
+    ...robot(236, "tape-robot"),
+    svg("path", { d: "M110 100 h198 M110 93 v14 M308 93 v14", class: "tape-measure" }),
+    svg("text", { x: 209, y: 116, class: "tape-label", "text-anchor": "middle" }, "measure this"),
+  );
+}
+
+// The turn check's dial: the robot from above, the way it started (up, dashed) and the
+// way it faces now (the arrow). Drag or click to point it, or the arrow keys (5° a press,
+// 1° with Shift), or a big preset, or type it. Angles are clockwise, -180..180: minus =
+// short of where it started, plus = past it.
+const PRESETS = [
+  [0, "Back where it started"],
+  [-30, "A bit short"],
+  [30, "A bit past"],
+  [-90, "A quarter turn short"],
+  [90, "A quarter turn past"],
+  [-180, "Half a turn short"],
+  [180, "Half a turn past"],
+];
+function facingDial(initial, onChange) {
+  let angle = initial;
+  const R = 92;
+  const at = (deg, r) => [Math.sin((deg * Math.PI) / 180) * r, -Math.cos((deg * Math.PI) / 180) * r];
+  const ticks = [];
+  for (let d = 0; d < 360; d += 30) {
+    const [x1, y1] = at(d, R - (d % 90 ? 6 : 12));
+    const [x2, y2] = at(d, R);
+    ticks.push(svg("line", { x1, y1, x2, y2, class: "dial-tick" }));
+  }
+  const sweep = svg("path", { class: "dial-sweep" });
+  const needle = svg("g", { class: "dial-needle" }, svg("rect", { x: -16, y: -22, width: 32, height: 44, rx: 5, class: "dial-robot" }), svg("path", { d: "M0 -20 V-78 m-11 13 l11 -13 l11 13", class: "dial-arrow" }));
+  const face = svg(
+    "svg",
+    { viewBox: "-110 -110 220 220", class: "dial", tabindex: 0, role: "slider", "aria-label": "Which way the robot faces now", "aria-valuemin": -180, "aria-valuemax": 180, "data-field": "facing" },
+    svg("circle", { r: R, class: "dial-face" }),
+    ...ticks,
+    svg("path", { d: `M0 0 V${-R + 4}`, class: "dial-start" }),
+    svg("text", { x: 0, y: -R - 6, class: "dial-label", "text-anchor": "middle" }, "start"),
+    svg("text", { x: -R + 14, y: 4, class: "dial-label side", "text-anchor": "start" }, "short"),
+    svg("text", { x: R - 14, y: 4, class: "dial-label side", "text-anchor": "end" }, "past"),
+    sweep,
+    needle,
+  );
+  const words = h("p", { class: "dial-words", "data-value": "facing", "aria-live": "polite" });
+  const typed = h("input", { type: "number", class: "num-input small", min: 0, max: 180, step: 1, inputmode: "numeric", "data-field": "facing-deg", "aria-label": "Degrees off" });
+  const way = h("select", { class: "select facing-way", "data-field": "facing-way", "aria-label": "Short or past" }, h("option", { value: "short" }, "short"), h("option", { value: "past" }, "past"));
+  const presetButtons = PRESETS.map(([deg, label]) => h("button", { type: "button", class: `btn preset${deg === 0 ? " wide" : ""}`, "data-preset": deg, onclick: () => set(deg) }, label));
+
+  function draw() {
+    needle.setAttribute("transform", `rotate(${angle})`);
+    const r = 56;
+    const [x, y] = at(angle, r);
+    sweep.setAttribute("d", angle === 0 ? "" : `M0 ${-r} A${r} ${r} 0 ${Math.abs(angle) > 180 ? 1 : 0} ${angle > 0 ? 1 : 0} ${x.toFixed(2)} ${y.toFixed(2)}`);
+    sweep.dataset.way = angle < 0 ? "short" : "past";
+    const text = facingWords(angle);
+    words.textContent = text[0].toUpperCase() + text.slice(1);
+    face.setAttribute("aria-valuenow", angle);
+    face.setAttribute("aria-valuetext", text);
+    for (const b of presetButtons) b.setAttribute("aria-pressed", String(Number(b.dataset.preset) === angle));
+    if (document.activeElement !== typed) typed.value = String(Math.abs(angle));
+    if (document.activeElement !== way && angle !== 0) way.value = angle < 0 ? "short" : "past";
+  }
+  function set(deg) {
+    angle = Math.max(-180, Math.min(180, Math.round(deg)));
+    draw();
+    onChange(angle);
+  }
+  typed.addEventListener("input", () => {
+    const n = Number(typed.value);
+    if (typed.value !== "" && Number.isFinite(n)) set((way.value === "short" ? -1 : 1) * Math.min(180, Math.abs(n)));
+  });
+  way.addEventListener("change", () => set((way.value === "short" ? -1 : 1) * Math.abs(angle)));
+
+  // Pointing: the angle of the pointer around the center. Across the bottom (half a turn
+  // either way look the same) it keeps the side it was dragged from.
+  const pointAt = (e) => {
+    const box = face.getBoundingClientRect();
+    const dx = e.clientX - (box.left + box.width / 2);
+    const dy = e.clientY - (box.top + box.height / 2);
+    if (Math.hypot(dx, dy) < 6) return;
+    let deg = (Math.atan2(dx, -dy) * 180) / Math.PI;
+    if (Math.abs(angle) > 135 && Math.abs(deg) > 135 && Math.sign(deg) !== Math.sign(angle)) deg = Math.sign(angle) * 180;
+    set(deg);
+  };
+  face.addEventListener("pointerdown", (e) => {
+    face.setPointerCapture?.(e.pointerId);
+    face.focus();
+    pointAt(e);
+  });
+  face.addEventListener("pointermove", (e) => {
+    if (face.hasPointerCapture?.(e.pointerId)) pointAt(e);
+  });
+  face.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 1 : 5;
+    const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step }[e.key];
+    if (by !== undefined) set(angle + by);
+    else if (e.key === "Home") set(0);
+    else return;
+    e.preventDefault();
+  });
+
+  const el = h(
+    "div",
+    { class: "facing" },
+    h("div", { class: "dial-wrap" }, face, words),
+    h(
+      "div",
+      { class: "facing-side" },
+      h("div", { class: "presets", role: "group", "aria-label": "Where it ended up" }, ...presetButtons),
+      h("label", { class: "facing-typed" }, h("span", {}, "Or type it:"), typed, h("span", { class: "unit" }, "°"), way),
+    ),
+  );
+  draw();
+  return { el, get: () => angle, set };
+}
+
 // The motors found so far, each with its port letter.
 function foundList(draft) {
   const found = [];
@@ -93,10 +242,52 @@ function foundList(draft) {
   return found;
 }
 
+// "Motors on B, C, D, F. Nothing to set up on A, E." The setup program tries every port
+// and lists the ones where a motor answered; the rest are empty or hold a sensor.
+function portsLine(ports) {
+  if (!ports || !ports.length) return null;
+  const empty = PORTS.filter((p) => !ports.includes(p));
+  const list = (letters) => letters.join(", ");
+  return h(
+    "p",
+    { class: "ports-line", "data-value": "ports" },
+    `Motors on ${list(ports)}.`,
+    empty.length ? ` Nothing to set up on ${list(empty)}: ${empty.length === 1 ? "it is" : "they are"} empty or ${empty.length === 1 ? "holds" : "hold"} a sensor.` : "",
+  );
+}
+
+// The motors answered so far, quiet and apart from the question.
+function foundSoFar(draft) {
+  const found = foundList(draft);
+  if (!found.length) return null;
+  return h(
+    "div",
+    { class: "found-so-far" },
+    h("h3", {}, "Found so far"),
+    h("ul", { "aria-label": "Motors found so far" }, ...found.map(([what, port]) => h("li", {}, h("span", { class: "port-letter small" }, port), what))),
+  );
+}
+
 function portChips(draft) {
   const found = foundList(draft);
   if (!found.length) return null;
   return h("ul", { class: "port-chips", "aria-label": "Motors found" }, ...found.map(([what, port]) => h("li", {}, h("span", { class: "port-letter" }, port), what)));
+}
+
+// The big red warning at the top of the welcome screen, when this browser can't drive a
+// robot (browserProblem() in core/setup_flow.js). "Try it without a robot" still works.
+const WHY = {
+  bluetooth: "This browser can't talk to a hub over Bluetooth: Safari and Firefox can't, Chrome and Edge can.",
+  mobile: "Phones and tablets can't: the robot is driven with a keyboard's arrow keys, and most can't talk to a hub over Bluetooth.",
+};
+export function browserWarning(problem = browserProblem()) {
+  if (!problem) return null;
+  return h(
+    "div",
+    { class: "browser-warning", role: "alert", "data-problem": problem },
+    icon("warn", 34),
+    h("div", {}, h("p", { class: "browser-warning-title" }, "RunForge needs Chrome or Edge on a laptop or Chromebook"), h("p", { class: "browser-warning-why" }, WHY[problem])),
+  );
 }
 
 export class Onboarding {
@@ -267,7 +458,7 @@ export class Onboarding {
   _spine(spineStep) {
     if (this.returnTo || this.mode === "edit") {
       if (spineStep === "summary") return null;
-      const label = SPINE.find(([id]) => id === spineStep)?.[1] || "";
+      const label = SPINE.find(([id]) => id === spineStep)?.[1] || CHANGE_ONLY[this.step] || "";
       return h("p", { class: "ob-crumb" }, this.mode === "edit" ? "Robot setup" : "All set", " › ", h("strong", {}, `Changing: ${label.toLowerCase()}`));
     }
     if (!spineStep) return null;
@@ -378,6 +569,7 @@ export class Onboarding {
     else if (id === "hub" || id === "motors") this._withHub("motors");
     else if (id === "wheel") this._withHub("wheel");
     else if (id === "axle") this._withHub("turn");
+    else if (id === "units") this.go("units");
     else if (id === "attachments") this.go("attachments", { only: true, editing: name === undefined ? "new" : name });
   }
 
@@ -445,10 +637,15 @@ export class Onboarding {
     return h(
       "div",
       { class: "ob-welcome" },
-      // The team's pixel-art header, as on the driving screen.
-      h("div", { class: "ob-hero" }, pixelCanvas(spritePixels(), 4, "The Capybara Warrior"), pixelCanvas(titlePixels("RUNFORGE"), 6, "RunForge")),
-      h("h1", {}, "Drive it. Fix it. Forge the code."),
-      h("p", { class: "lead" }, "Drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, and runs it to test if it repeats."),
+      browserWarning(),
+      h("div", { class: "ob-hero" }, logo(168, { className: "logo hero-logo" }), h("h1", { class: "hero-title" }, wordmark("wordmark big"))),
+      // Two sentences, each on its own line (the CSS keeps each on one line from 1024 px up).
+      h(
+        "p",
+        { class: "lead welcome-lines" },
+        h("span", { class: "welcome-line" }, "Drive your robot to a mission spot with the arrow keys."),
+        h("span", { class: "welcome-line" }, "RunForge writes the Pybricks code to drive there again, and you iterate to perfect it."),
+      ),
       h(
         "div",
         { class: "ob-actions column" },
@@ -459,7 +656,7 @@ export class Onboarding {
           h("button", { type: "button", class: "btn", "data-action": "ob-demo", onclick: () => this.app.demo() }, icon("robot"), "Try it without a robot"),
           h("button", { type: "button", class: "btn", "data-action": "ob-import", onclick: () => this.app.importFile() }, icon("file"), "Load a setup file"),
         ),
-        h("p", { class: "hint" }, "You need a hub with Pybricks firmware 3.3 or newer, and Chrome or Edge on a laptop or Chromebook. Setting up takes about 5 minutes."),
+        h("p", { class: "hint" }, "You need a hub with Pybricks firmware 4.0 or newer, and Chrome or Edge on a laptop or Chromebook. Setting up takes about 5 minutes."),
       ),
     );
   }
@@ -650,12 +847,22 @@ export class Onboarding {
       this.asked.push(port);
       this._next();
     };
+    // "Wiggle it again" sits next to the question, in its own color: kids press it a few
+    // times to see what moves. (It is an .ob-actions, so "Wiggling…" shows in its place.)
     return h(
       "div",
       {},
       h("h1", {}, "I just wiggled one motor. What moved?"),
-      h("p", { class: "ob-port" }, h("span", { class: "port-letter big", "data-port": port }, port), `This motor is on port ${port}.`),
-      portChips(this.draft),
+      h(
+        "div",
+        { class: "ask-head" },
+        h("p", { class: "ob-port" }, h("span", { class: "port-letter big", "data-port": port }, port), `This motor is on port ${port}.`),
+        h(
+          "div",
+          { class: "ob-actions ask-again" },
+          h("button", { type: "button", class: "btn big wiggle-btn", "data-action": "ob-wiggle-again", disabled: wiggling, onclick: () => this._wiggle(port) }, icon("undo", 22), "Wiggle it again"),
+        ),
+      ),
       h(
         "div",
         { class: "answers", role: "group", "aria-label": "What moved" },
@@ -663,11 +870,7 @@ export class Onboarding {
           h("button", { type: "button", class: "answer", "data-answer": value, disabled: wiggling, onclick: () => answer(value) }, picture(value), h("span", {}, label)),
         ),
       ),
-      h(
-        "div",
-        { class: "ob-actions" },
-        h("button", { type: "button", class: "btn", "data-action": "ob-wiggle-again", disabled: wiggling, onclick: () => this._wiggle(port) }, icon("undo"), "Wiggle it again"),
-      ),
+      h("div", { class: "ask-foot" }, portsLine(this.ports), foundSoFar(this.draft)),
     );
   }
 
@@ -696,10 +899,10 @@ export class Onboarding {
 
   _view_check({ asked } = {}) {
     const drive = () =>
-      this._work(`Driving forward ${CHECK_MM} mm…`, async () => {
+      this._work(`Driving forward ${fmtLength(checkMm(unitsOf(this.draft)), unitsOf(this.draft))}…`, async () => {
         await this._probe();
         await this._build();
-        await this.probe.straight(CHECK_MM);
+        await this.probe.straight(checkMm(unitsOf(this.draft)));
         this.go("check", { asked: true, sim: this.sim.slice() });
       });
     if (!asked) {
@@ -708,8 +911,8 @@ export class Onboarding {
         {},
         h("h1", {}, "Check the drive"),
         portChips(this.draft),
-        h("p", { class: "lead" }, `The robot will drive forward ${CHECK_MM} mm. Give it some room in front.`),
-        h("div", { class: "ob-actions" }, h("button", { type: "button", class: "btn primary huge", "data-action": "ob-check-drive", "data-autofocus": true, onclick: drive }, icon("up", 28), `Drive ${CHECK_MM} mm`)),
+        h("p", { class: "lead" }, `The robot will drive forward ${fmtLength(checkMm(unitsOf(this.draft)), unitsOf(this.draft))}. Give it some room in front.`),
+        h("div", { class: "ob-actions" }, h("button", { type: "button", class: "btn primary huge", "data-action": "ob-check-drive", "data-autofocus": true, onclick: drive }, icon("up", 28), `Drive ${fmtLength(checkMm(unitsOf(this.draft)), unitsOf(this.draft))}`)),
       );
     }
     const yes = () => {
@@ -737,28 +940,51 @@ export class Onboarding {
 
   // ------------------------------------------------------------ the sizes
 
-  _view_wheel({ driven, result } = {}) {
+  // The team's units, picked right here before measuring (the summary and the settings can change it too).
+  _unitsToggle() {
+    const now = unitsOf(this.draft);
+    return h(
+      "div",
+      { class: "units-row" },
+      h("span", { class: "field-label" }, "Measure in"),
+      h(
+        "div",
+        { class: "segmented units-switch", role: "group", "aria-label": "Measure in" },
+        ...[["in", "Inches"], ["mm", "Millimeters"]].map(([u, label]) =>
+          h("button", { type: "button", class: "seg", "data-units": u, "aria-pressed": String(u === now), onclick: () => ((this.draft.units = u), this.go(this.step, this.extra)) }, label),
+        ),
+      ),
+    );
+  }
+
+  _view_wheel({ driven, asked, result } = {}) {
+    const units = unitsOf(this.draft);
+    const len = (mm) => fmtLength(mm, units);
+    const driveMm = asked || calibrationDrive(units);
     const drive = () =>
-      this._work(`Driving ${DRIVE_MM} mm… measure where it stops`, async () => {
+      this._work(`Driving ${len(driveMm)}… then measure from the tape to the front of the robot`, async () => {
         await this._probe();
         await this._build();
-        await this.probe.straight(DRIVE_MM);
-        this.go("wheel", { driven: true, sim: this.sim.slice() });
+        await this.probe.straight(driveMm);
+        this.go("wheel", { driven: true, asked: driveMm, sim: this.sim.slice() });
       });
     const skip = this._skip("turn", skipCost("wheel", "distances will be roughly right, not exact"));
     const wheel = this.draft.drive.wheelDiameter;
     if (result) {
+      const change = sizeChange(result.before, result.after, units);
       return h(
         "div",
         {},
-        h("h1", {}, "Wheels measured"),
-        h("p", { class: "result" }, "Wheel size: ", h("s", {}, `${result.before} mm`), " → ", h("strong", { "data-value": "wheel" }, `${result.after} mm`)),
-        h("p", { class: "lead" }, "Drive again to check it: now it should go exactly 500 mm."),
+        h("h1", {}, change.same ? "Spot on" : "Wheels measured"),
+        change.same
+          ? h("p", { class: "result", "data-result": "same" }, "Wheel size stays ", h("strong", { "data-value": "wheel" }, change.after), ".")
+          : h("p", { class: "result", "data-result": "changed" }, "Wheel size: ", h("span", { class: "was" }, change.before), " → ", h("strong", { "data-value": "wheel" }, change.after)),
+        h("p", { class: "lead" }, change.same ? "It drove exactly as far as it was asked: nothing to change." : `RunForge now knows its real wheel size. Drive again to check: it should stop ${len(driveMm)} from the tape.`),
         h(
           "div",
           { class: "ob-actions" },
           h("button", { type: "button", class: "btn primary huge", "data-action": "ob-next", "data-autofocus": true, onclick: () => this._after("turn") }, this.returnTo ? "Done" : "Next: turns"),
-          h("button", { type: "button", class: "btn", "data-action": "ob-again", onclick: () => this.go("wheel") }, icon("undo"), "Measure again"),
+          h("button", { type: "button", class: "btn", "data-action": "ob-again", onclick: () => this.go("wheel") }, icon("undo"), change.same ? "Check again" : "Drive again to check"),
         ),
       );
     }
@@ -767,70 +993,103 @@ export class Onboarding {
         "div",
         {},
         h("h1", {}, "Measure the wheels"),
-        h("p", { class: "lead" }, `Put a ruler or tape measure next to the robot. It will drive ${DRIVE_MM} mm.`),
-        h("p", { class: "hint" }, `Wheel size now: ${wheel} mm${this.draft.measured?.wheel ? " (measured)" : ""}.`),
-        h("div", { class: "ob-actions" }, h("button", { type: "button", class: "btn primary huge", "data-action": "ob-drive-500", "data-autofocus": true, onclick: drive }, icon("up", 28), `Drive ${DRIVE_MM} mm`)),
+        h(
+          "div",
+          { class: "how-to" },
+          h(
+            "ol",
+            { class: "ob-list" },
+            h("li", {}, "Stick a piece of tape on the table, right at the front of the robot."),
+            h("li", {}, `Press Drive. The robot drives ${len(driveMm)} forward.`),
+            h("li", {}, "Measure from the tape to the front of the robot, where it stopped."),
+          ),
+          tapePicture(len(driveMm)),
+        ),
+        this._unitsToggle(),
+        h("p", { class: "hint" }, `Wheel size now: ${sizeChange(wheel, wheel, units).after}${this.draft.measured?.wheel ? " (measured)" : " (a guess)"}.`),
+        h("div", { class: "ob-actions" }, h("button", { type: "button", class: "btn primary huge", "data-action": "ob-drive-500", "data-autofocus": true, onclick: drive }, icon("up", 28), `Drive ${len(driveMm)}`)),
         skip,
       );
     }
-    const input = h("input", { type: "number", class: "num-input", "data-field": "real-mm", min: 100, max: 1000, step: 1, inputmode: "numeric", placeholder: String(DRIVE_MM), "aria-label": "How far it really went, in mm", "data-autofocus": true });
+    const unitWord = units === "in" ? "in" : "mm";
+    const input = h("input", { type: "text", class: "num-input", "data-field": "real-mm", inputmode: "decimal", autocomplete: "off", placeholder: fmtLength(driveMm, units, { unit: false }), "aria-label": `How far it went, in ${units === "in" ? "inches" : "millimeters"}`, "data-autofocus": true });
     const error = h("p", { class: "field-error", role: "alert" });
     const use = (mm) => {
+      if (!Number.isFinite(mm) || mm <= 0) {
+        error.textContent = units === "in" ? "Type how far it went in inches, like 19.5 or 19 1/2." : "Type how far it went in millimeters, like 492.";
+        return;
+      }
       try {
-        const after = store.calibratedWheel(wheel, DRIVE_MM, Number(mm));
+        const after = store.calibratedWheel(wheel, driveMm, mm);
         this.draft.drive.wheelDiameter = after;
         this.draft.measured = { ...this.draft.measured, wheel: true };
-        this.go("wheel", { result: { before: wheel, after } });
-      } catch (e) {
-        error.textContent = e.message;
+        this.go("wheel", { result: { before: wheel, after }, asked: driveMm });
+      } catch {
+        error.textContent = `That's a long way from ${len(driveMm)}. Measure again from the tape to the front of the robot, or drive again.`;
       }
     };
     const form = h(
       "form",
       { class: "ob-measure" },
-      h("label", { class: "field" }, h("span", { class: "field-label" }, "Millimetres it really drove"), h("span", { class: "with-unit" }, input, h("span", { class: "unit" }, "mm"))),
+      h("label", { class: "field" }, h("span", { class: "field-label" }, "From the tape to the front of the robot"), h("span", { class: "with-unit" }, input, h("span", { class: "unit" }, unitWord))),
+      units === "in" && h("p", { class: "hint" }, "Fractions are fine: 19 1/2 or 19.5."),
       error,
       h(
         "div",
         { class: "ob-actions" },
         h("button", { type: "submit", class: "btn primary huge", "data-action": "ob-use-mm" }, "Use this"),
-        h("button", { type: "button", class: "btn", onclick: () => use(DRIVE_MM) }, `Exactly ${DRIVE_MM} mm`),
+        h("button", { type: "button", class: "btn", "data-action": "ob-exact", onclick: () => use(driveMm) }, `Spot on: exactly ${len(driveMm)}`),
         h("button", { type: "button", class: "btn ghost", onclick: drive }, icon("undo"), "Drive again"),
       ),
     );
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (input.value === "") {
-        error.textContent = "Type how far it went, in mm.";
+      if (input.value.trim() === "") {
+        error.textContent = `Type how far it went, in ${units === "in" ? "inches" : "millimeters"}.`;
         return;
       }
-      use(input.value);
+      use(toMm(input.value, units));
     });
-    return h("div", {}, h("h1", {}, "How far did it really go?"), h("p", { class: "lead" }, `It was asked to drive ${DRIVE_MM} mm. Measure from where it started to where it stopped.`), form, skip);
+    return h("div", {}, h("h1", {}, "How far did it go?"), h("p", { class: "lead" }, `It was asked to drive ${len(driveMm)}. Measure from the tape to the front of the robot.`), form, skip);
   }
 
-  _view_turn({ turned, result } = {}) {
+  // The turn check. The robot spins 4 whole turns to the right; the team shows on a dial
+  // which way it faces now (turnTotal() in core/setup_flow.js works out the rest). Before a
+  // first measurement the spacing could be far off, so "did it do all 4 turns?" comes first.
+  _view_turn({ turned, count, angle = 0, result } = {}) {
+    const units = unitsOf(this.draft);
     const spin = () =>
-      this._work("Spinning 4 full turns… watch where its nose ends up", async () => {
+      this._work("Spinning 4 whole turns… watch which way it ends up facing", async () => {
         await this._probe();
         await this._build();
         await this.probe.turn(TURN_DEG);
-        this.go("turn", { turned: true, sim: this.sim.slice() });
+        this.go("turn", { turned: true, count: this.draft.measured?.axle ? "about" : null, sim: this.sim.slice() });
       });
     const skip = this._skip("attachments", skipCost("axle", "arcs will be roughly right, not exact"));
     const axle = this.draft.drive.axleTrack;
     if (result) {
+      const change = sizeChange(result.before, result.after, units);
       return h(
         "div",
         {},
-        h("h1", {}, "Turns measured"),
-        h("p", { class: "result" }, "Wheel spacing: ", h("s", {}, `${result.before} mm`), " → ", h("strong", { "data-value": "axle" }, `${result.after} mm`)),
-        h("p", { class: "lead" }, "Spin again to check it: now it should land back where it started."),
+        h("h1", {}, change.same ? "Spot on" : "Turns measured"),
+        change.same
+          ? h("p", { class: "result", "data-result": "same" }, "Wheel spacing stays ", h("strong", { "data-value": "axle" }, change.after), ".")
+          : h("p", { class: "result", "data-result": "changed" }, "Wheel spacing: ", h("span", { class: "was" }, change.before), " → ", h("strong", { "data-value": "axle" }, change.after)),
+        h(
+          "p",
+          { class: "lead" },
+          change.same
+            ? "It ended up facing the way it started: nothing to change."
+            : result.total < TURN_DEG
+              ? "It turned a little less than it should, so its wheels are a little further apart than RunForge thought. Spin again to check: now it should end up facing the way it started."
+              : "It turned a little more than it should, so its wheels are a little closer together than RunForge thought. Spin again to check: now it should end up facing the way it started.",
+        ),
         h(
           "div",
           { class: "ob-actions" },
           h("button", { type: "button", class: "btn primary huge", "data-action": "ob-next", "data-autofocus": true, onclick: () => this._after("attachments") }, this.returnTo ? "Done" : "Next: attachments"),
-          h("button", { type: "button", class: "btn", "data-action": "ob-again", onclick: () => this.go("turn") }, icon("undo"), "Measure again"),
+          h("button", { type: "button", class: "btn", "data-action": "ob-again", onclick: () => this.go("turn") }, icon("undo"), change.same ? "Check again" : "Spin again to check"),
         ),
       );
     }
@@ -839,56 +1098,89 @@ export class Onboarding {
         "div",
         {},
         h("h1", {}, "Measure the turns"),
-        h("p", { class: "lead" }, "Line the robot's nose up with something, like a line on the table. It will spin 4 full turns to the right."),
-        h("p", { class: "hint" }, `Wheel spacing now: ${axle} mm${this.draft.measured?.axle ? " (measured)" : ""}.`),
+        h(
+          "ol",
+          { class: "ob-list" },
+          h("li", {}, "Line the robot up with something straight, like the edge of the mat or a strip of tape."),
+          h("li", {}, "Press Spin. It spins 4 whole turns to the right, and should end up facing the way it started."),
+          h("li", {}, "Show RunForge which way it ended up facing."),
+        ),
+        h("p", { class: "hint" }, `Wheel spacing now: ${sizeChange(axle, axle, units).after}${this.draft.measured?.axle ? " (measured)" : " (a guess)"}.`),
         h("div", { class: "ob-actions" }, h("button", { type: "button", class: "btn primary huge", "data-action": "ob-spin", "data-autofocus": true, onclick: spin }, icon("turnRight", 28), "Spin 4 turns")),
         skip,
       );
     }
-    const input = h("input", { type: "number", class: "num-input", "data-field": "real-deg", min: 720, max: 2160, step: 1, inputmode: "numeric", value: TURN_DEG, "aria-label": "How far it really turned, in degrees", "data-autofocus": true });
+    const wrongWay = h("button", { type: "button", class: "btn ghost", "data-action": "ob-wrong-way", onclick: () => ((this.draft = swapDriveSides(this.draft)), this.go("turn")) }, "It turned left, not right");
+    if (!count) {
+      const pick = (c) => this.go("turn", { turned: true, count: c });
+      return h(
+        "div",
+        {},
+        h("h1", {}, "Did it do all 4 turns?"),
+        h("p", { class: "lead" }, "Its wheel spacing hasn't been measured yet, so it may have stopped well short, or kept going."),
+        h(
+          "div",
+          { class: "ob-actions column count-answers" },
+          h("button", { type: "button", class: "btn primary huge", "data-count": "about", "data-autofocus": true, onclick: () => pick("about") }, "Yes, about 4 turns"),
+          h(
+            "div",
+            { class: "row" },
+            h("button", { type: "button", class: "btn big", "data-count": "short", onclick: () => pick("short") }, "No, it stopped before the 4th turn was done"),
+            h("button", { type: "button", class: "btn big", "data-count": "more", onclick: () => pick("more") }, "It kept going into a 5th turn"),
+          ),
+        ),
+        h("div", { class: "ob-actions" }, wrongWay),
+      );
+    }
     const error = h("p", { class: "field-error", role: "alert" });
-    const use = (deg) => {
+    const use = () => {
+      const total = turnTotal(dial.get(), count);
       try {
-        const after = store.calibratedAxle(axle, TURN_DEG, Number(deg));
+        const after = store.calibratedAxle(axle, TURN_DEG, total);
         this.draft.drive.axleTrack = after;
         this.draft.measured = { ...this.draft.measured, axle: true };
-        this.go("turn", { result: { before: axle, after } });
-      } catch (e) {
-        error.textContent = e.message;
+        this.go("turn", { result: { before: axle, after, total } });
+      } catch {
+        error.textContent = "That is too far off to be right. Spin again and watch closely.";
       }
     };
-    const nudge = (by) => () => (input.value = String((Number(input.value) || TURN_DEG) + by));
-    const form = h(
-      "form",
-      { class: "ob-measure" },
-      h(
-        "label",
-        { class: "field" },
-        h("span", { class: "field-label" }, "Degrees it really turned"),
-        h(
-          "span",
-          { class: "with-unit" },
-          h("button", { type: "button", class: "btn small", "aria-label": "5 degrees less", onclick: nudge(-5) }, "−5"),
-          input,
-          h("span", { class: "unit" }, "°"),
-          h("button", { type: "button", class: "btn small", "aria-label": "5 degrees more", onclick: nudge(5) }, "+5"),
-        ),
-      ),
-      h("p", { class: "hint" }, "4 full turns = 1440°. Stopped a bit short? Type less than 1440. Went a bit past? Type more. A quarter turn is 90°."),
+    const dial = facingDial(angle, (a) => (this.extra.angle = a));
+    return h(
+      "div",
+      {},
+      h("h1", {}, "Which way is it facing now?"),
+      h("p", { class: "lead" }, count === "about" ? "Turn the arrow to point where the robot's front points now. It spun to the right, so if it stopped short its front is to the left of where it started." : count === "short" ? "It stopped before finishing the 4th turn. Turn the arrow to point where the robot's front points now." : "It kept going into a 5th turn. Turn the arrow to point where the robot's front points now."),
+      dial.el,
       error,
       h(
         "div",
         { class: "ob-actions" },
-        h("button", { type: "submit", class: "btn primary huge", "data-action": "ob-use-deg" }, "Use this"),
-        h("button", { type: "button", class: "btn", onclick: () => use(TURN_DEG) }, "Exactly back where it started (1440)"),
-        h("button", { type: "button", class: "btn ghost", "data-action": "ob-wrong-way", onclick: () => ((this.draft = swapDriveSides(this.draft)), this.go("turn")) }, "It turned left, not right"),
+        h("button", { type: "button", class: "btn primary huge", "data-action": "ob-use-deg", onclick: use }, "Use this"),
+        h("button", { type: "button", class: "btn ghost", "data-action": "ob-spin-again", onclick: spin }, icon("undo"), "Spin again"),
+        wrongWay,
       ),
     );
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      use(input.value);
-    });
-    return h("div", {}, h("h1", {}, "How far did it really turn?"), h("p", { class: "lead" }, "It was asked to spin 4 full turns. Where does its nose point now?"), form, skip);
+  }
+
+  // A summary row's Change: inches or millimeters.
+  _view_units() {
+    const now = unitsOf(this.draft);
+    const pick = (u) => {
+      this.draft.units = u;
+      this._after("summary");
+    };
+    return h(
+      "div",
+      {},
+      h("h1", {}, "Inches or millimeters?"),
+      h("p", { class: "lead" }, "For everything you measure and read: the calibration, and how far the robot has driven. The code RunForge writes is always in millimeters, because Pybricks is."),
+      h(
+        "div",
+        { class: "ob-actions" },
+        h("button", { type: "button", class: `btn huge${now === "in" ? " primary" : ""}`, "data-units": "in", "data-autofocus": now === "in", onclick: () => pick("in") }, "Inches"),
+        h("button", { type: "button", class: `btn huge${now === "mm" ? " primary" : ""}`, "data-units": "mm", "data-autofocus": now === "mm", onclick: () => pick("mm") }, "Millimeters"),
+      ),
+    );
   }
 
   // ------------------------------------------------------------ attachments and gears

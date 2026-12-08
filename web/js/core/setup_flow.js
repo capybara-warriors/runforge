@@ -5,10 +5,12 @@
 //
 // How it goes, roughly: start() finds the ports with a motor; wiggle() turns each one a
 // little, clockwise, and the team says what moved; buildDrive() makes a drive base from
-// the answers; straight(500) and turn(1440) let the team measure how far it really went,
-// for calibratedWheel() / calibratedAxle() in config.js; finish() ends the program.
+// the answers; straight(calibrationDrive(units)) and turn(TURN_DEG) let the team measure
+// how far it really went, for calibratedWheel() / calibratedAxle() in config.js (the
+// turn is answered with a dial: turnTotal() below); finish() ends the program.
 
 import { setupProbeProgram } from "./programs.js";
+import { MM_PER_INCH, fmtLength } from "./units.js";
 
 const ABBREVIATION = { clockwise: "cw", counterclockwise: "ccw" };
 
@@ -254,4 +256,70 @@ export function nextPortToWiggle(ports, draft, asked = []) {
   const arms = draft.attachments || {};
   if (driveReady(draft) && arms.left && arms.right) return null;
   return ports.find((p) => !done.has(p)) ?? null;
+}
+
+// ---------------------------------------------------------------- the browser
+
+// Why this browser can't drive a robot, or null when it can: "mobile" (a phone or a
+// tablet: no keyboard for the arrow keys, and no Web Bluetooth on an iPad at all) or
+// "bluetooth" (no Web Bluetooth: Safari, Firefox). nav is navigator, handed in for the tests.
+export function browserProblem(nav = globalThis.navigator) {
+  if (!nav) return "bluetooth";
+  const ua = String(nav.userAgent || "");
+  const iPad = /Macintosh/.test(ua) && Number(nav.maxTouchPoints) > 1; // iPadOS calls itself a Mac
+  if (nav.userAgentData?.mobile === true || /Android|iPhone|iPad|iPod|Mobile/.test(ua) || iPad) return "mobile";
+  if (!nav.bluetooth) return "bluetooth";
+  return null;
+}
+
+// ---------------------------------------------------------------- calibration
+
+// How far the wheel-size drive goes, in mm: 500 mm, or a round 20 inches (508 mm) for a
+// team that measures in inches, so the tape measure has a round number to check against.
+export function calibrationDrive(units) {
+  return units === "in" ? 20 * MM_PER_INCH : 500;
+}
+
+// The turn check: the robot spins 4 whole turns to the right and should end up facing
+// the way it started.
+export const TURN_DEG = 1440;
+
+// Where it ended up, as the team shows it on the dial: the way it faces now, in degrees
+// clockwise from the way it started, -180..180 (minus = it stopped short of 4 turns, plus
+// = it went past). Two answers can face the same way (half a turn short and half a turn
+// past), so the sign is the team's: the dial and the buttons keep it.
+//
+// count is the answer to "did it do all 4 turns?", asked when the wheel spacing has never
+// been measured (then it could be off by more than half a turn):
+//   "about"  4 turns, give or take: the dial says how much
+//   "short"  it stopped before finishing the 4th turn: an angle "past" means past the 3rd
+//   "more"   it carried on into a 5th: an angle "short" means short of the 5th
+// Returns how far it really turned, in degrees.
+export function turnTotal(angle, count = "about") {
+  const a = Math.max(-180, Math.min(180, Number(angle) || 0));
+  if (count === "short" && a > 0) return TURN_DEG + a - 360;
+  if (count === "more" && a < 0) return TURN_DEG + a + 360;
+  return TURN_DEG + a;
+}
+
+// The dial's angle in words: "back where it started", "20° short", "a quarter turn past".
+export function facingWords(angle) {
+  const a = Math.round(Number(angle) || 0);
+  if (a === 0) return "back where it started";
+  const way = a < 0 ? "short" : "past";
+  const size = Math.abs(a);
+  if (size === 90) return `a quarter turn ${way}`;
+  if (size === 180) return `half a turn ${way}`;
+  return `${size}° ${way}`;
+}
+
+// A size before and after a calibration, for people: { same, before, after } as text in
+// the team's units. same = it didn't change at the precision shown (55.98 -> 56 is the
+// same); a change shows with enough decimals to see it (2.20 in -> 2.17 in).
+export function sizeChange(beforeMm, afterMm, units) {
+  const show = (mm, d) => (units === "in" ? fmtLength(mm, "in", { decimals: d }) : `${Number(mm.toFixed(d))} mm`);
+  const d = units === "in" ? 2 : 1; // the setup keeps sizes to 0.1 mm; 0.01 in is finer than that
+  const before = show(beforeMm, d);
+  const after = show(afterMm, d);
+  return { same: before === after, before, after };
 }

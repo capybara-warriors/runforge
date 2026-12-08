@@ -17,18 +17,22 @@
 //   arcs: false,
 //   savedAttachments: [{ name: "lift arm", gears: [12, 36] }],
 //   measured: { motors: true, wheel: false, axle: false },   what the team has checked on the real robot
+//   units: "in" | "mm" | null,  what people measure and read in (null = the browser's default, unitsOf())
 // }
 //
 // A direction is the way the motor turns when the robot drives FORWARD (drive motors),
 // or when the arm moves the way the team calls "up" (attachment motors).
 
 import { gearsOk, ratio } from "./codegen.js";
+import { fmtLength, unitsOf } from "./units.js";
 
 export const SETUP_KEY = "runforge.setup.v1";
 export const PROGRAM_KEY = "runforge.program.v1";
 export const PROGRESS_KEY = "runforge.setup-progress.v1";
 export const PORT_LETTERS = ["A", "B", "C", "D", "E", "F"];
 export const DIRECTIONS = ["clockwise", "counterclockwise"];
+export const UNITS = ["in", "mm"];
+export const UNIT_WORDS = { in: "inches", mm: "millimeters" };
 
 export class ConfigError extends Error {
   constructor(message) {
@@ -58,6 +62,7 @@ export function defaults() {
     arcs: false,
     savedAttachments: [],
     measured: { motors: false, wheel: false, axle: false },
+    units: null,
   };
 }
 
@@ -159,6 +164,8 @@ export function normalize(anything) {
     wheel: was("wheel", out.drive.wheelDiameter !== d.drive.wheelDiameter),
     axle: was("axle", out.drive.axleTrack !== d.drive.axleTrack),
   };
+  // Not set (or not a string) = the browser's default; a string is kept for validate().
+  out.units = typeof src.units === "string" && src.units.trim() ? src.units.trim().toLowerCase() : null;
   return out;
 }
 
@@ -214,6 +221,9 @@ export function validate(cfg) {
   }
   if (new Set(given).size < given.length) errors.push("The robot, the two attachment motors and set_gears need four different names.");
   if (typeof cfg.arcs !== "boolean") errors.push("Arcs must be on or off.");
+  if (cfg.units !== undefined && cfg.units !== null && !UNITS.includes(cfg.units)) {
+    errors.push(`Units must be "in" (inches) or "mm" (millimeters), not "${cfg.units}".`);
+  }
   if (!Array.isArray(cfg.savedAttachments) || !cfg.savedAttachments.every((a) => isObject(a) && typeof a.name === "string" && a.name && gearsOk(a.gears))) {
     errors.push("Every saved attachment needs a name and gears like [12, 36].");
   }
@@ -342,6 +352,8 @@ export function ratioWords(gears) {
 
 // ---------------------------------------------------------------- the summary
 
+const tenth = (x) => Math.round(x * 10) / 10;
+
 const WAY = { clockwise: "clockwise", counterclockwise: "counterclockwise" };
 
 // Everything the app believes about the robot, in plain words, one row per thing a
@@ -366,15 +378,23 @@ export function summary(cfg) {
       flagged: m.motors ? "" : "not checked yet",
     });
   }
+  const units = unitsOf(cfg);
   rows.push(
-    { id: "wheel", label: "Wheel size", value: `${cfg.drive.wheelDiameter} mm across`, flagged: m.wheel ? "" : "not measured yet: distances will be roughly right, not exact" },
-    { id: "axle", label: "Distance between the wheels", value: `${cfg.drive.axleTrack} mm`, flagged: m.axle ? "" : "not measured yet: arcs will be roughly right, not exact" },
+    { id: "wheel", label: "Wheel size", value: `${sizeText(cfg.drive.wheelDiameter, units)} across`, flagged: m.wheel ? "" : "not measured yet: distances will be roughly right, not exact" },
+    { id: "axle", label: "Distance between the wheels", value: sizeText(cfg.drive.axleTrack, units), flagged: m.axle ? "" : "not measured yet: arcs will be roughly right, not exact" },
+    { id: "units", label: "Lengths in", value: UNIT_WORDS[units] + (cfg.units ? "" : " (this browser's language)"), flagged: "" },
   );
   for (const a of cfg.savedAttachments || []) {
     rows.push({ id: "attachments", name: a.name, label: `Attachment: ${a.name}`, value: `gears ${pairsFromGears(a.gears).map((p) => p.join(" to ")).join(", then ")}: ${ratioWords(a.gears)}`, flagged: "" });
   }
   if (!(cfg.savedAttachments || []).length) rows.push({ id: "attachments", label: "Attachments", value: "none saved", flagged: "" });
   return rows;
+}
+
+// A robot size for people to read: 55.1 mm, or 2.17 in (a wheel's 1 mm is 0.04 in,
+// so inches get two decimals here).
+export function sizeText(mm, units) {
+  return units === "in" ? fmtLength(mm, "in", { decimals: 2 }) : `${tenth(mm)} mm`;
 }
 
 // ---------------------------------------------------------------- calibration
@@ -386,8 +406,6 @@ function checkTry(asked, real, what) {
     throw new ConfigError(`That's too far from ${asked}: measure the ${what} again (it should be close to ${asked}).`);
   }
 }
-
-const tenth = (x) => Math.round(x * 10) / 10;
 
 // The robot was asked to drive askedMm and really went realMm: a wheel that big is
 // really wheel x real / asked (it went further = its wheels are bigger than we said).

@@ -28,6 +28,7 @@ import {
   normalize,
   save,
   saveProgram,
+  sizeText,
   validate,
 } from "../../web/js/core/config.js";
 
@@ -267,7 +268,7 @@ test("gears: picked pairs become set_gears() gears and back, and the ratio in wo
 
 test("summary: every part in plain words, with a flag on what hasn't been checked or measured", () => {
   const fresh = summary(defaults());
-  assert.deepEqual(fresh.map((r) => r.id), ["name", "hub", "motors", "motors", "motors", "motors", "wheel", "axle", "attachments"]);
+  assert.deepEqual(fresh.map((r) => r.id), ["name", "hub", "motors", "motors", "motors", "motors", "wheel", "axle", "units", "attachments"]);
   assert.equal(fresh[0].flagged, "no name yet");
   assert.equal(fresh[2].value, "port A, turning counterclockwise to drive forward");
   assert.ok(fresh.filter((r) => r.id === "motors").every((r) => r.flagged === "not checked yet"));
@@ -290,4 +291,49 @@ test("summary: every part in plain words, with a flag on what hasn't been checke
   assert.equal(rows.find((r) => r.label === "Left attachment motor").value, "none");
   assert.equal(rows.find((r) => r.label === "Right attachment motor").value, "port C, turning clockwise to go up");
   assert.deepEqual(rows.at(-1), { id: "attachments", name: "lift arm", label: "Attachment: lift arm", value: "gears 12 to 36: the arm turns 3 times slower than the motor, and 3 times stronger", flagged: "" });
+});
+
+test("units: in or mm, unset follows the browser's language, kept through export and import", () => {
+  assert.equal(defaults().units, null);
+  assert.ok(validate(defaults()).ok);
+  for (const u of ["in", "mm"]) {
+    const cfg = normalize({ ...defaults(), units: u });
+    assert.equal(cfg.units, u);
+    assert.ok(validate(cfg).ok);
+    assert.equal(importText(exportText(cfg)).units, u, "export then import keeps it");
+  }
+  assert.equal(importText(exportText(defaults())).units, null, "unset stays unset");
+  assert.equal(normalize({ units: " MM " }).units, "mm", "tidied");
+  assert.equal(normalize({ units: 25.4 }).units, null, "the wrong kind is dropped");
+  assert.equal(normalize({}).units, null, "a setup from before units were kept");
+  const bad = normalize({ ...defaults(), units: "cm" });
+  assert.deepEqual(validate(bad).errors, ['Units must be "in" (inches) or "mm" (millimeters), not "cm".']);
+  assert.throws(() => importText(JSON.stringify({ runforge: "setup", ...bad })), /Units must be/);
+});
+
+test("units: the summary shows the sizes in the team's units, and says when it's the browser's default", () => {
+  const at = (cfg, id) => summary(cfg).find((r) => r.id === id);
+  const base = { ...defaults(), drive: { ...defaults().drive, wheelDiameter: 55.1, axleTrack: 128 } };
+  const mm = normalize({ ...base, units: "mm" });
+  assert.equal(at(mm, "wheel").value, "55.1 mm across");
+  assert.equal(at(mm, "axle").value, "128 mm");
+  assert.equal(at(mm, "units").value, "millimeters");
+  const inch = normalize({ ...base, units: "in" });
+  assert.equal(at(inch, "wheel").value, "2.17 in across");
+  assert.equal(at(inch, "axle").value, "5.04 in");
+  assert.equal(at(inch, "units").value, "inches");
+  // Unset: unitsOf() decides from navigator.language (en-US = inches).
+  const lang = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  try {
+    Object.defineProperty(globalThis, "navigator", { value: { language: "en-US" }, configurable: true });
+    assert.equal(at(normalize(base), "units").value, "inches (this browser's language)");
+    assert.equal(at(normalize(base), "wheel").value, "2.17 in across");
+    Object.defineProperty(globalThis, "navigator", { value: { language: "de-DE" }, configurable: true });
+    assert.equal(at(normalize(base), "units").value, "millimeters (this browser's language)");
+  } finally {
+    if (lang) Object.defineProperty(globalThis, "navigator", lang);
+    else delete globalThis.navigator;
+  }
+  assert.equal(sizeText(56, "mm"), "56 mm");
+  assert.equal(sizeText(55.14, "mm"), "55.1 mm");
 });

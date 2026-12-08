@@ -6,6 +6,9 @@
 //
 // BASE_URL, PLAYWRIGHT_WS_ENDPOINT, SHOTS_DIR as in run.mjs.
 //
+// Headless Chromium has no Web Bluetooth, so the main context pretends it has
+// (navigator.bluetooth = {}); the unsupported-browser checks use contexts without it.
+//
 // The pretend hub always calls itself "pretend hub". To try a hub with another
 // Bluetooth name, the test wraps window.__runforge.hub.connect so the hub takes that name
 // as it connects (see hubCalled below).
@@ -92,8 +95,31 @@ async function wiggleAll(first = "") {
   for (;;) {
     const next = await page.waitForSelector(".answer:not([disabled]), [data-action=ob-check-drive]", { timeout: 20000 });
     if ((await next.getAttribute("data-action")) === "ob-check-drive") break;
-    if (n === 0 && first) {
+    if (n === 0) {
+      assert.equal(await page.$(".found-so-far"), null, "nothing found yet on the first question");
+    } else {
+      assert.equal(await page.$$eval(".found-so-far li", (els) => els.length), n, "found so far: one per answer");
+    }
+    if (n === 1 && first) {
       assert.match(await page.textContent(".ob-port"), /^([A-F])This motor is on port \1\.$/);
+      assert.equal(await page.textContent("[data-value=ports]"), "Motors on A, B, C, D. Nothing to set up on E, F: they are empty or hold a sensor.");
+      // Wiggle it again: next to the question, above the answers, in its own color
+      const order = await page.evaluate(() => {
+        const again = document.querySelector("[data-action=ob-wiggle-again]");
+        const answers = document.querySelector(".answers");
+        const found = document.querySelector(".found-so-far");
+        return {
+          beforeAnswers: Boolean(again.compareDocumentPosition(answers) & Node.DOCUMENT_POSITION_FOLLOWING),
+          foundAfter: Boolean(answers.compareDocumentPosition(found) & Node.DOCUMENT_POSITION_FOLLOWING),
+          color: getComputedStyle(again).backgroundColor,
+          primary: getComputedStyle(document.querySelector(".answer")).backgroundColor,
+        };
+      });
+      assert.ok(order.beforeAnswers, "Wiggle it again comes before the answers");
+      assert.ok(order.foundAfter, "found so far comes after the answers");
+      assert.equal(order.color, "rgb(245, 158, 11)", "Wiggle it again is amber");
+      await page.click("[data-action=ob-wiggle-again]");
+      await page.waitForSelector(".answer:not([disabled])");
       await shot(first);
     }
     await page.click(`.answer[data-answer="${answerFor(await page.textContent(".sim-bubble"))}"]`);
@@ -108,7 +134,31 @@ async function checkDrive() {
 }
 
 try {
+  // ------------------------------------------------------------ a browser that can't drive a robot
+  for (const [what, options] of [
+    ["no Web Bluetooth (Safari, Firefox)", {}],
+    ["a tablet", { userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1", hasTouch: true }],
+  ]) {
+    const bare = await browser.newContext({ viewport: { width: 1366, height: 768 }, ...options });
+    if (options.userAgent) await bare.addInitScript(() => Object.defineProperty(Navigator.prototype, "bluetooth", { value: {}, configurable: true }));
+    page = await bare.newPage();
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    await page.goto(BASE);
+    await page.waitForSelector(".ob-card[data-step=welcome] .browser-warning");
+    assert.equal(await page.textContent(".browser-warning-title"), "RunForge needs Chrome or Edge on a laptop or Chromebook");
+    assert.match(await page.textContent(".browser-warning-why"), options.userAgent ? /Phones and tablets/ : /can't talk to a hub over Bluetooth/);
+    assert.ok(await page.evaluate(() => document.querySelector(".browser-warning") === document.querySelector(".ob-welcome").firstElementChild), "first thing on the welcome");
+    if (!options.userAgent) {
+      await shot("00-unsupported");
+      await page.click("[data-action=ob-demo]");
+      await page.waitForFunction(() => window.__runforge && window.__runforge.session.state.phase === "paused", null, { timeout: 20000 });
+    }
+    await bare.close();
+    ok(`${what}: the big red warning is at the top of the welcome as it loads${options.userAgent ? "" : ", and Try it without a robot still drives"}`);
+  }
+
   const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
+  await context.addInitScript(() => Object.defineProperty(Navigator.prototype, "bluetooth", { value: {}, configurable: true }));
   page = await context.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));
   page.on("console", (m) => m.type() === "error" && pageErrors.push(m.text()));
@@ -119,7 +169,31 @@ try {
   await page.goto(BASE + "?fake=fast");
   await onStep("welcome");
   assert.equal(await page.$("[data-action=ob-back]"), null, "nothing before the welcome");
-  ok("empty storage: the welcome");
+  assert.equal(await page.$(".browser-warning"), null, "no warning in Chrome on a laptop");
+  assert.deepEqual(await page.$$eval(".welcome-line", (els) => els.map((e) => e.textContent)), [
+    "Drive your robot to a mission spot with the arrow keys.",
+    "RunForge writes the Pybricks code to drive there again, and you iterate to perfect it.",
+  ]);
+  for (const [w, hgt] of [[1366, 768], [1024, 640], [1024, 768]]) {
+    await page.setViewportSize({ width: w, height: hgt });
+    const lines = await page.$$eval(".welcome-line", (els) =>
+      els.map((e) => {
+        const box = e.getBoundingClientRect();
+        const card = e.closest(".ob-card").getBoundingClientRect();
+        return { h: box.height, lh: parseFloat(getComputedStyle(e).lineHeight), right: e.scrollWidth + box.left, cardRight: card.right };
+      }),
+    );
+    for (const l of lines) {
+      assert.ok(l.h < l.lh * 1.5, `one line at ${w}px: ${JSON.stringify(l)}`);
+      assert.ok(l.right <= l.cardRight, `inside the card at ${w}px: ${JSON.stringify(l)}`);
+    }
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
+  assert.equal(await page.getAttribute(".ob-hero img.logo", "src"), "img/logo-512.webp");
+  assert.equal(await page.textContent(".ob-hero .wordmark"), "RunForge");
+  assert.equal(await page.$("canvas"), null, "no pixel art left");
+  await shot("00-welcome");
+  ok("empty storage: the welcome, the logo and wordmark, and its two lines, each on one line at 1366 and 1024 px");
 
   await page.click("[data-action=ob-connect]");
   await onStep("connect");
@@ -174,12 +248,18 @@ try {
   await onStep("wheel");
   ok("Motors and Check: the port letters found are shown; Back from Check keeps them, Back from Wheel size goes to Check");
 
+  assert.equal(await page.getAttribute("[data-units=in]", "aria-pressed"), "true", "en-US: inches to start with");
+  assert.match(await page.textContent("[data-action=ob-drive-500]"), /Drive 20 in/);
+  await page.click("[data-units=mm]");
+  assert.match(await page.textContent("[data-action=ob-drive-500]"), /Drive 500 mm/);
+  assert.match(await page.textContent(".ob-list"), /tape[\s\S]*front of the robot/);
   await page.click("[data-action=ob-drive-500]");
   await page.waitForSelector("[data-field=real-mm]");
   await page.fill("[data-field=real-mm]", "492");
   await shot("07-wheel-measure");
   await page.click("[data-action=ob-use-mm]");
   assert.equal(await page.textContent("[data-value=wheel]"), "55.1 mm");
+  assert.equal(await page.textContent(".result"), "Wheel size: 56 mm → 55.1 mm");
   await page.click("[data-action=ob-next]");
   await onStep("turn");
   assert.equal(await stepOf(), "Step 6 of 8: Turns");
@@ -191,8 +271,47 @@ try {
   await onStep("turn");
   await shot("08-turn");
   await page.click("[data-action=ob-spin]");
-  await page.waitForSelector("[data-field=real-deg]");
-  await page.fill("[data-field=real-deg]", "1400");
+  await page.waitForSelector("[data-count]");
+  assert.equal(await page.textContent(".ob-card h1"), "Did it do all 4 turns?", "never measured: ask first");
+  await shot("08b-turn-count");
+  await page.click("[data-count=about]");
+  await page.waitForSelector("[data-field=facing]");
+  assert.equal(await page.textContent("[data-value=facing]"), "Back where it started");
+  await page.focus("[data-field=facing]");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await page.textContent("[data-value=facing]"), "10° short", "arrow keys turn the dial");
+  await page.click("[data-preset='-90']");
+  assert.equal(await page.textContent("[data-value=facing]"), "A quarter turn short");
+  assert.equal(await page.getAttribute("[data-preset='-90']", "aria-pressed"), "true");
+  await page.fill("[data-field=facing-deg]", "40");
+  assert.equal(await page.inputValue("[data-field=facing-way]"), "short");
+  assert.equal(await page.textContent("[data-value=facing]"), "40° short", "typed: 40 short");
+  await shot("08c-turn-dial");
+  await page.click("[data-action=ob-use-deg]");
+  await page.waitForSelector("[data-value=axle]");
+  assert.equal(await page.textContent(".result"), "Wheel spacing: 112 mm → 115.2 mm", "40° short of 1440: the spacing goes up");
+  await shot("08d-turn-result");
+  await page.click("[data-action=ob-again]");
+  await page.click("[data-action=ob-spin]");
+  await page.waitForSelector("[data-field=facing]");
+  assert.equal(await page.$("[data-count]"), null, "measured once: no need to ask about the 4 turns");
+  await page.click("[data-preset='0']");
+  await page.click("[data-action=ob-use-deg]");
+  await page.waitForSelector("[data-value=axle]");
+  assert.equal(await page.textContent(".ob-card h1"), "Spot on");
+  assert.equal(await page.textContent(".result"), "Wheel spacing stays 115.2 mm.");
+  assert.equal(await page.$(".result s, .result .was"), null, "nothing struck through or shown as a change");
+  await shot("08e-turn-spot-on");
+  // with the mouse: a click to the right of the center is past
+  await page.click("[data-action=ob-again]");
+  await page.click("[data-action=ob-spin]");
+  await page.waitForSelector("[data-field=facing]");
+  const dial = await (await page.$("[data-field=facing]")).boundingBox();
+  await page.mouse.click(dial.x + dial.width - 12, dial.y + dial.height / 2);
+  assert.equal(await page.textContent("[data-value=facing]"), "A quarter turn past");
+  assert.ok(dial.width > 150, "a big dial");
+  await page.click("[data-preset='0']");
   await page.click("[data-action=ob-use-deg]");
   await page.waitForSelector("[data-value=axle]");
   await page.click("[data-action=ob-next]");
@@ -202,7 +321,7 @@ try {
   await onStep("turn");
   await page.click("[data-action=ob-skip]");
   await onStep("attachments");
-  ok("Wheel size and Turns measured; Back from each, and skipping a step already measured keeps the measurement");
+  ok("Wheel size (in mm) and Turns measured with the dial: count question, keys, presets, typed, a click; spot on says so plainly; Back and skip keep the measurement");
 
   // ------------------------------------------------------------ attachments and the gear picker
   assert.match(await page.textContent(".arm-q[data-arm=left]"), /port D[\s\S]*Is an attachment on it now\?/);
@@ -251,6 +370,8 @@ try {
   assert.equal(flowRows["Robot"], "Chompy (team Capybara Warriors)");
   assert.equal(flowRows["Left wheel"], "port A, turning counterclockwise to drive forward");
   assert.equal(flowRows["Wheel size"], "55.1 mm across");
+  assert.equal(flowRows["Distance between the wheels"], "115.2 mm");
+  assert.equal(flowRows["Lengths in"], "millimeters");
   assert.equal(flowRows["Attachment: claw"], "gears 12 to 28, then 12 to 20: the arm turns 3.9 times slower than the motor, and 3.9 times stronger");
   assert.equal(await page.$$eval(".flag", (els) => els.length), 0, "everything was measured: no flags");
   assert.ok((await progress()).step === "summary");
@@ -262,6 +383,7 @@ try {
   assert.equal(setup.robotName, "Chompy");
   assert.equal(setup.hubName, "pretend hub");
   assert.deepEqual(setup.measured, { motors: true, wheel: true, axle: true });
+  assert.equal(setup.units, "mm");
   assert.deepEqual(setup.savedAttachments, [
     { name: "lift arm", gears: [12, 36] },
     { name: "claw", gears: [[12, 28], [12, 20]] },
@@ -269,6 +391,9 @@ try {
   ]);
   assert.equal(await progress(), null, "the progress is cleared at the end");
   assert.equal(await page.textContent("#brand [data-value=robot-name]"), "Chompy");
+  assert.equal(await page.textContent("#brand .wordmark"), "RunForge");
+  assert.equal(await page.textContent("#brand .brand-team"), "Capybara Warriors");
+  assert.equal(await page.getAttribute("#brand img.logo", "src"), "img/logo-128.webp");
   await shot("14-driving");
   ok("the summary, then Start driving: saved with the name, the hub's name, measured, the attachments; the header says Chompy");
 
@@ -296,20 +421,41 @@ try {
   ok("Change the name: only the name changes, it is saved, the header follows");
 
   before = after;
+  await page.click("[data-change=units]");
+  await onStep("units");
+  assert.match(await page.textContent(".ob-crumb"), /Changing: units/);
+  await page.click("[data-units=in]");
+  await onStep("summary");
+  after = await rows();
+  assert.equal(after["Lengths in"], "inches");
+  assert.equal(after["Wheel size"], "2.17 in across");
+  assert.equal(after["Distance between the wheels"], "4.54 in");
+  assert.equal((await saved()).units, "in");
+  assert.deepEqual(without(after, "Lengths in", "Wheel size", "Distance between the wheels"), without(before, "Lengths in", "Wheel size", "Distance between the wheels"));
+  ok("Change the units to inches: the summary shows the sizes in inches, saved");
+
+  before = after;
   await page.click("[data-change=wheel]");
   await onStep("wheel");
   assert.equal(await page.$(".ob-skip"), null, "no Skip while changing one part");
   await page.click("[data-action=ob-drive-500]");
   await page.waitForSelector("[data-field=real-mm]");
-  await page.fill("[data-field=real-mm]", "509");
+  assert.match(await page.textContent(".ob-card .lead"), /asked to drive 20 in/);
+  await page.fill("[data-field=real-mm]", "nineteen");
+  await page.click("[data-action=ob-use-mm]");
+  assert.match(await page.textContent(".field-error"), /like 19\.5 or 19 1\/2/);
+  await page.fill("[data-field=real-mm]", "19 1/2");
+  await shot("16a-wheel-inches");
   await page.click("[data-action=ob-use-mm]");
   await page.waitForSelector("[data-value=wheel]");
+  assert.equal(await page.textContent(".result"), "Wheel size: 2.17 in → 2.11 in");
   await page.click("[data-action=ob-next]");
   await onStep("summary");
   after = await rows();
-  assert.notEqual(after["Wheel size"], before["Wheel size"]);
+  assert.equal(after["Wheel size"], "2.11 in across");
+  assert.equal((await saved()).drive.wheelDiameter, 53.7);
   assert.deepEqual(without(after, "Wheel size"), without(before, "Wheel size"));
-  ok(`Change the wheel size: one drive, ${before["Wheel size"]} -> ${after["Wheel size"]}, nothing else changes`);
+  ok(`Change the wheel size in inches, 19 1/2 typed: ${before["Wheel size"]} -> ${after["Wheel size"]}, nothing else changes`);
 
   before = after;
   await page.click("[data-change=attachments][data-name=claw]");
@@ -381,10 +527,13 @@ try {
   await until("s.state.phase === 'disconnected'");
   await page.click("[data-action=settings]"); // Smooth arcs on: a preference, not part of the robot
   await page.click(".switch-row");
+  assert.equal(await page.getAttribute("[data-units-choice=in]", "aria-pressed"), "true");
+  await page.click("[data-units-choice=mm]");
   await page.click("[data-action=settings-close]");
   await page.waitForSelector("dialog[open]", { state: "detached" });
   setup = await saved();
   assert.equal(setup.arcs, true);
+  assert.equal(setup.units, "mm", "the settings' Lengths switch saves the units");
   await hubCalled("Third hub");
   await page.click("[data-action=connect]");
   await page.waitForSelector("dialog.which-robot[open]");

@@ -115,7 +115,6 @@
   --toast-bg: #26395F;
   --switch-off: #3B5080;
   --onboarding-bg: #060D1C;
-  --hero-bg: #0B1428;
 }
 
 :root[data-theme="light"] {
@@ -164,7 +163,6 @@
   --toast-bg: #1B2A4A;
   --switch-off: #B9C6D6;
   --onboarding-bg: #1B2A4A;
-  --hero-bg: #1B2A4A;
 }
 
 /* ---------------------------------------------------------------- basics */
@@ -198,7 +196,6 @@ code, pre { font-family: var(--mono); }
 .top :focus-visible, .onboarding :focus-visible, .banner :focus-visible, .code-panel :focus-visible { outline-color: var(--white); }
 .offscreen { position: fixed; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
 .icon { flex: none; display: block; }
-.pixel-art { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
 
 /* ---------------------------------------------------------------- the frame */
 
@@ -220,7 +217,13 @@ code, pre { font-family: var(--mono); }
   color: var(--white);
 }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.brand-words { display: flex; flex-direction: column; gap: 4px; }
+/* the team's logo (a round cream badge) and the wordmark, in the UI typeface */
+.logo { display: block; flex: none; border-radius: 50%; }
+.brand-logo { width: 40px; height: 40px; }
+.brand-words { display: flex; flex-direction: column; gap: 0; line-height: 1.05; }
+.wordmark { font-weight: 800; font-size: 22px; letter-spacing: -0.01em; color: var(--white); }
+.wordmark.big { font-size: clamp(44px, 5.4vw, 60px); letter-spacing: -0.02em; color: inherit; }
+.brand-team { font-size: 13px; font-weight: 600; color: var(--columbia); white-space: nowrap; }
 .top-actions { display: flex; align-items: center; gap: 8px; }
 .badge {
   display: inline-flex;
@@ -904,14 +907,23 @@ body.onboarding-open .app { visibility: hidden; }
 .ob-port .found { color: var(--muted); font-weight: 600; }
 .ob-cancel { align-self: flex-start; }
 .ob-badge { align-self: flex-end; margin-bottom: -6px; border-color: var(--accent); color: var(--accent); }
-.ob-hero {
-  display: flex; align-items: center; justify-content: center; gap: 28px; flex-wrap: wrap;
-  margin: 0 0 22px; padding: 22px 16px; border-radius: 14px; background: var(--hero-bg);
-}
-.ob-hero canvas { image-rendering: pixelated; max-width: 100%; height: auto; }
-.ob-welcome h1 { font-size: clamp(30px, 3.4vw, 40px); }
-.result { font-size: 24px; margin: 0; }
-.result s { color: var(--muted); }
+.ob-welcome { display: flex; flex-direction: column; gap: 14px; }
+.ob-hero { display: flex; align-items: center; justify-content: center; gap: 26px; margin: 0; }
+.hero-logo { width: 168px; height: 168px; }
+.ob-card h1.hero-title { margin: 0; font-size: inherit; line-height: 1; }
+/* the two welcome sentences: each its own line, and never wrapped from 1024 px up */
+.ob-welcome > .ob-actions > .hint { text-align: center; }
+.ob-card .welcome-lines { font-size: 19px; text-align: center; margin: 2px 0 6px; }
+.welcome-line { display: block; }
+@media (min-width: 1024px) { .welcome-line { white-space: nowrap; } }
+/* this browser can't drive a robot: big, red, first thing on the welcome */
+.browser-warning { display: flex; align-items: flex-start; gap: 14px; margin: 0 0 6px; padding: 16px 20px; border-radius: var(--radius); background: var(--red); color: var(--white); }
+.browser-warning .icon { flex: none; margin-top: 2px; }
+.browser-warning p { margin: 0; }
+.browser-warning-title { font-size: 24px; font-weight: 800; line-height: 1.2; }
+.browser-warning-why { margin-top: 4px !important; font-size: 17px; font-weight: 500; }
+.result { font-size: 26px; margin: 0; }
+.result .was { color: var(--muted); }
 .result strong { color: var(--ok-text); }
 .ob-measure { display: flex; flex-direction: column; gap: 10px; }
 .ob-measure .field-label { font-size: 18px; }
@@ -980,6 +992,59 @@ body.onboarding-open .app { visibility: hidden; }
   font-family: var(--mono); font-weight: 800; font-size: 16px;
 }
 .port-letter.big { width: 40px; height: 40px; font-size: 26px; border-radius: 8px; }
+.port-letter.small { width: 22px; height: 22px; font-size: 14px; border-radius: 5px; background: var(--surface-3); color: var(--text); }
+
+/* "What moved?": the port and Wiggle it again at the top, the found-so-far list quiet below */
+.ask-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 12px; }
+.ob-actions.ask-again { margin-top: 0; }
+.ask-again .ob-working { min-height: 52px; margin-top: 0; font-size: 17px; }
+.btn.wiggle-btn { background: var(--amber); border-color: var(--amber); color: var(--navy); font-weight: 800; }
+.btn.wiggle-btn:hover:not(:disabled) { background: #FBB33A; border-color: #FBB33A; }
+.ask-foot { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 12px; border-top: 2px solid var(--surface-2); }
+.ports-line { margin: 0; font-size: 15px; color: var(--muted); }
+.found-so-far { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; }
+.found-so-far h3 { margin: 0; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); }
+.found-so-far ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.found-so-far li { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); }
+
+/* the wheel-size drive: what to do, beside a picture of it */
+.how-to { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 380px); gap: 18px; align-items: center; }
+.tape-pic { width: 100%; height: auto; }
+.tape-ghost { fill: none; stroke: var(--faint); stroke-width: 2; stroke-dasharray: 5 4; }
+.tape-robot { fill: var(--robot-body); }
+.tape-wheel { fill: var(--robot-wheel); }
+.pic-nose-side { fill: var(--robot-body); }
+.tape-strip { fill: var(--amber); }
+.tape-measure { fill: none; stroke: var(--ok-text); stroke-width: 3; stroke-linecap: round; }
+.tape-label { fill: var(--muted); font: 700 13px var(--font); }
+.units-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.units-switch { width: max-content; }
+.units-switch .seg { min-height: 38px; padding: 0 16px; }
+
+/* the turn check: a dial to point, and big presets beside it */
+.facing { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+.dial-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.dial { width: 230px; height: 230px; touch-action: none; cursor: grab; border-radius: 50%; }
+.dial:active { cursor: grabbing; }
+.dial-face { fill: var(--surface-2); stroke: var(--border); stroke-width: 2; }
+.dial-tick { stroke: var(--faint); stroke-width: 2; }
+.dial-start { stroke: var(--muted); stroke-width: 3; stroke-dasharray: 6 5; }
+.dial-label { fill: var(--muted); font: 700 12px var(--font); }
+.dial-label.side { fill: var(--faint); }
+.dial-sweep { fill: none; stroke-width: 9; stroke-linecap: round; stroke: var(--path-code); opacity: 0.55; }
+.dial-sweep[data-way="short"] { stroke: var(--amber); }
+.dial-robot { fill: var(--robot-body); }
+.dial-arrow { fill: none; stroke: var(--path-code); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.dial-words { margin: 0; font-size: 20px; font-weight: 800; }
+.facing-side { flex: 1 1 320px; display: flex; flex-direction: column; gap: 12px; }
+.presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn.preset { min-height: 46px; font-size: 16px; justify-content: center; }
+.btn.preset.wide { grid-column: 1 / -1; }
+.btn.preset[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.facing-typed { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--muted); }
+.facing-typed .num-input.small { width: 90px; }
+.facing-way { width: auto; min-height: 44px; font-size: 16px; }
+.count-answers .row .btn { white-space: normal; text-align: left; }
 .ob-port { display: flex; align-items: center; gap: 10px; color: var(--text); }
 .port-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .port-chips li { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--muted); }
@@ -1061,6 +1126,9 @@ body.onboarding-open .app { visibility: hidden; }
   .ob-card { padding: 18px 26px 22px; gap: 10px; }
   .ob-card h1 { font-size: 26px; }
   .pic { width: 54px; height: 58px; }
+  .hero-logo { width: 120px; height: 120px; }
+  .dial { width: 190px; height: 190px; }
+  .btn.preset { min-height: 40px; }
   .answer { padding: 6px 6px 8px; font-size: 15px; }
   .drive-col { gap: 6px; }
   .step { min-height: 36px; }
@@ -1073,6 +1141,7 @@ body.onboarding-open .app { visibility: hidden; }
   .map-area { flex: none; height: 52vh; min-height: 320px; }
   .code-panel { min-height: 420px; }
   .answers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .how-to { grid-template-columns: 1fr; }
   .banner { grid-template-columns: auto minmax(0, 1fr) auto; }
   .banner-progress { grid-column: 1 / -1; width: 100%; }
   .grid-2 { grid-template-columns: 1fr; }
