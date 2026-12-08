@@ -346,3 +346,7 @@ Where the app departs from the house law on purpose:
 - **The team's logo** is a picture in its own round frame; the map, the dial and the robot pictures are drawings in flat lines.
 
 `tests/web/e2e/screens.mjs` saves the main screens at 1440×900 and 1366×768 for a design review (welcome, wiggle, turn dial, summary, the drive screen empty, plotting, carried back, running, paused, the copy dialog, settings, arcs on, motor keys).
+
+## Deploying
+
+A push to `main` that touches `web/` runs `.github/workflows/pages.yml`: the Node tests, then the Pages deploy. If the deploy step fails with "No artifacts named github-pages were found", that is a hiccup on GitHub's side, not the build: re-run the failed job from the Actions tab.
