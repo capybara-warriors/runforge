@@ -1,9 +1,10 @@
-// The settings (the gear icon): preferences only. Colours, smooth arcs, and the names the
-// copied code uses. Everything about the robot itself is in "Robot setup".
+// The settings (the gear icon): preferences only. Colors, inches or millimeters, smooth
+// arcs, and the names the copied code uses. Everything about the robot itself is in "Robot setup".
 // Every change is checked with validate() and saved at once when it's good; when it
 // isn't, the screen says what to fix and nothing is saved.
 
 import { normalize, validate } from "../core/config.js";
+import { unitsOf } from "../core/units.js";
 import { openDialog } from "./dialogs.js";
 import { h, icon } from "./dom.js";
 import { THEMES, setTheme, themeSetting } from "./theme.js";
@@ -66,7 +67,7 @@ export function openSettings(app, { errors = [] } = {}) {
 
   // ---- dark or light (this browser only: not part of the setup file)
   const THEME_WORDS = { auto: "Auto", dark: "Dark", light: "Light" };
-  const themeBar = h("div", { class: "segmented theme-switch", role: "group", "aria-label": "Colours" });
+  const themeBar = h("div", { class: "segmented theme-switch", role: "group", "aria-label": "Colors" });
   const drawTheme = () => {
     const now = themeSetting();
     themeBar.replaceChildren(
@@ -79,9 +80,28 @@ export function openSettings(app, { errors = [] } = {}) {
   const themeSection = h(
     "section",
     { class: "settings-section" },
-    h("h3", {}, "Colours"),
+    h("h3", {}, "Colors"),
     themeBar,
     h("p", { class: "hint" }, "Auto is dark, unless this computer is set to light. Saved in this browser only."),
+  );
+
+  // ---- inches or millimeters (part of the setup, so the exported file carries it)
+  const unitsBar = h("div", { class: "segmented units-switch", role: "group", "aria-label": "Lengths in" });
+  const drawUnits = () => {
+    const now = unitsOf(draft);
+    unitsBar.replaceChildren(
+      ...[["in", "Inches"], ["mm", "Millimeters"]].map(([u, label]) =>
+        h("button", { type: "button", class: "seg", "data-units-choice": u, "aria-pressed": String(u === now), onclick: () => ((draft.units = u), commit(), drawUnits()) }, label),
+      ),
+    );
+  };
+  drawUnits();
+  const unitsSection = h(
+    "section",
+    { class: "settings-section" },
+    h("h3", {}, "Lengths"),
+    unitsBar,
+    h("p", { class: "hint" }, "For what you measure and read: the calibration, and how far the robot has driven. The code is always in millimeters, because Pybricks is."),
   );
 
   const robot = h(
@@ -102,6 +122,7 @@ export function openSettings(app, { errors = [] } = {}) {
     content: [
       errorBox,
       themeSection,
+      unitsSection,
       arcSection,
       names,
       robot,

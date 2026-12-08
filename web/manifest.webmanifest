@@ -1,13 +1,24 @@
 {
   "name": "RunForge",
   "short_name": "RunForge",
-  "description": "Drive your Pybricks robot with the arrow keys; RunForge writes the code to drive there again.",
+  "description": "Drive your robot to a mission spot with the arrow keys. RunForge writes the Pybricks code to drive there again, and you iterate to perfect it.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#0B1428",
   "theme_color": "#0B1428",
   "icons": [
-    { "src": "img/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    {
+      "src": "img/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "img/logo-512.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any"
+    }
   ]
 }
