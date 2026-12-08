@@ -470,7 +470,7 @@ export class Session {
     }
     this._userLeft = false;
     this.state.phase = "connecting";
-    this._say("SEARCHING", "Looking for the hub... is it on and blinking blue?");
+    this._say("SEARCHING", "Looking for the hub: is it on and blinking blue?");
     try {
       await hub.connect();
     } catch (e) {
@@ -718,7 +718,7 @@ export class Session {
     const dbg = this.state.debug;
     if (!dbg && !this._loading) this._load("pause"); // after a Stop: the first key gets the robot ready
     else if (this._loading || dbg.status === "starting") this._say(null, "Wait for the green light, then drive.");
-    else if (this._dbgEnding) this._say(null, "Stopping...");
+    else if (this._dbgEnding) this._say(null, "Stopping");
     else this._say(null, "The arrow keys work when the robot has stopped: Space pauses it after this line.");
     return false;
   }
@@ -1127,7 +1127,7 @@ export class Session {
       Object.assign(this.state.debug, { status: "starting", cursor: 0, current: null, jogged: 0 }); // the old run is over already
     }
     this.state.phase = "uploading";
-    this._say("UPLOADING", "Getting the robot ready... hands off until the light is green.");
+    this._say("UPLOADING", "Getting the robot ready: hands off until the light is green.");
     const song = pickSong(this.state.song.choice);
     const ok = await this._start(debugProgram(this.config, song), "debug", () => {
       this.state.song.name = song ? song.name : null;
@@ -1141,7 +1141,7 @@ export class Session {
       jog.pose = [0, 0, 0];
       jog.trail = [[0, 0]];
       this._syncJog();
-      return "Getting the robot ready... hands off until the light is green.";
+      return "Getting the robot ready: hands off until the light is green.";
     });
     this._loading = false;
     if (ok && this._cancel) this._end(this._cancel); // Stop was pressed while it was being sent
@@ -1397,10 +1397,10 @@ export class Session {
     if (!this.state.debug && !this._loading) return false;
     if (this._loading) {
       this._cancel = why; // still being sent: end it the moment it has started
-      this._say(null, "Stopping...");
+      this._say(null, "Stopping");
     } else if (this._connected() && (this._hub.running || this._running) && this._mode === "debug") {
       this._dbgEnding = why;
-      this._say(null, "Stopping...");
+      this._say(null, "Stopping");
       this._hub.stop().catch((e) => this._hubFailed(e));
     } else {
       this._atStart(why); // it had ended already

@@ -121,7 +121,7 @@ export class Controls {
         card.pick.setAttribute("aria-pressed", String(state.motor === port));
         setText(card.pick.querySelector(".motor-port"), `port ${m.port} · ${port === "D" ? "←" : "→"}`);
         const saved = config.savedAttachments || [];
-        const options = [h("option", { value: "" }, "no gears"), ...saved.map((s) => h("option", { value: s.name }, `${s.name} (${gearsText(s.gears)})`)), h("option", { value: "__add" }, "Add an attachment…")];
+        const options = [h("option", { value: "" }, "no gears"), ...saved.map((s) => h("option", { value: s.name }, `${s.name} (${gearsText(s.gears)})`)), h("option", { value: "__add" }, "Add an attachment")];
         const key = JSON.stringify(saved);
         if (card.select.dataset.key !== key) {
           card.select.dataset.key = key;

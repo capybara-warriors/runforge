@@ -329,3 +329,23 @@ Round 7 changes, from the first drive on a real hub:
 - **Wheel size.** Tape at the robot's front, drive, measure from the tape to its front (with a picture). It drives 500 mm, or a round 20 in (`calibrationDrive(units)`); inches accept decimals and fractions (`toMm`). The direction check drives 100 mm or 4 in.
 - **Turns.** The robot spins `TURN_DEG` (1440) to the right. Nobody types degrees turned: a dial (drag, click, arrow keys 5° / Shift 1°, Home) or big presets (back where it started; a bit, a quarter, half a turn short or past) or a typed angle with short/past say which way it faces now, -180..180 clockwise (minus = short). Before the spacing has ever been measured, "Did it do all 4 turns?" comes first ("about" / "short" / "more"), because a guessed spacing can be off by more than half a turn. `turnTotal(angle, count)` gives the degrees really turned; `calibratedAxle()` the new spacing (short = the spacing goes UP).
 - **Results** use `sizeChange(before, after, units)`: unchanged at the precision shown says "Spot on: … stays 128 mm", with no arrow and nothing struck through; a change shows to 0.1 mm or 0.01 in, enough to see it.
+
+## Looks (a trial: Classic and Faceplate)
+
+Two stylesheets draw the same markup, so the team can flip between them on the live site and keep one:
+
+- **Classic**, `css/app.css`: the round-7 look, dark and light.
+- **Faceplate**, `css/faceplate.css`: the flat instrument-panel house style in a "Warriors" skin (navy ramp, white and blue-grey inks, the Columbia blue as the one accent, 4 px radius, one 32 px control height, the 4/8/16/24/32/48 spacing scale). Dark only. Type is Atkinson Hyperlegible Next with its Mono (`vendor/atkinson-hyperlegible/`, SIL OFL, latin subset, about 52 KB, precached so it works offline): a face drawn to tell l, I, 1, O and 0 apart at a glance, which is the job here. It keeps three things the house law would not: the full-width solid state band (read from across the table), the large code text, and the team's round logo badge. The map, the dial and the robot pictures are drawings in flat lines.
+
+How the switch works:
+
+- `index.html` has a small inline script in `<head>` that reads `?look=faceplate` / `?look=classic` (and saves it), else `localStorage["runforge-look"]`, sets `<html data-look>`, and `document.write`s the one stylesheet link (`#look-css`). A parser-written link blocks the first paint, so the other look never flashes. It works with `?demo` and `?fake` (`?demo&look=faceplate`); the setup flow keeps it because it is in localStorage, outside the demo's prefixed keys.
+- `js/ui/look.js` (`lookNow()`, `setLook()`) swaps the sheet while the app runs: the Look choice at the top of the settings. No reload, so a connected hub stays connected. Under Faceplate, `theme.js` always answers "dark" and the settings hide Colors; a saved light theme is kept for Classic.
+- Tests: `LOOK=faceplate` (or `classic`) runs `tests/web/e2e/run.mjs` and `setup.mjs` in that look (an init script sets the localStorage key before every load). Two checks differ by look: Faceplate's "Wiggle it again" is an amber outline, not an amber fill, and Faceplate has no light theme. `tests/web/e2e/looks.mjs` saves the same eleven screens at 1440×900 and 1366×768 in either look, for comparing.
+
+Copy changed for both looks (the house style's "Words"): no trailing ellipses in progress messages and commands ("Add an attachment", "Stopping", "The pretend robot says").
+
+To delete the look that loses:
+
+- **Faceplate wins**: delete `css/app.css`; in `index.html` replace the inline look script and the `<noscript>` with `<link rel="stylesheet" href="css/faceplate.css">`; delete `js/ui/look.js`, `js/ui/theme.js`'s light branch (or the whole file and its import in `main.js`), the Look and Colors sections in `settings.js`; drop `css/app.css`, `js/ui/look.js` from PRECACHE in `sw.js`; drop `LOOK` and the classic branches from the e2e tests (the theme checks in `run.mjs`, the amber fill check in `setup.mjs`) and delete `looks.mjs`; `<meta name="color-scheme">` becomes `dark`.
+- **Classic wins**: delete `css/faceplate.css`, `vendor/atkinson-hyperlegible/`, `js/ui/look.js`; in `index.html` replace the inline look script and the `<noscript>` with `<link rel="stylesheet" href="css/app.css">`; remove the Look section from `settings.js` and the `faceplate` lines from `theme.js`; drop those files from PRECACHE; drop `LOOK` and the faceplate branches from the e2e tests and delete `looks.mjs`.

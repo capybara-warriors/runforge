@@ -576,7 +576,7 @@ export class Onboarding {
   _renderSim() {
     if (!this.simBox) return;
     this.simBox.hidden = !this.sim.length;
-    this.simBox.replaceChildren(h("span", { class: "sim-who" }, "The pretend robot says…"), ...this.sim.map((t) => h("p", { class: "sim-text" }, t)));
+    this.simBox.replaceChildren(h("span", { class: "sim-who" }, "The pretend robot says"), ...this.sim.map((t) => h("p", { class: "sim-text" }, t)));
   }
 
   _error(err, retry, retryLabel = "Try again") {
@@ -718,7 +718,7 @@ export class Onboarding {
       );
     }
     const connect = () =>
-      this._work("Pick your hub in the list… (turn it on first: blinking blue light)", async () => {
+      this._work("Pick your hub in the list (turn it on first: blinking blue light)", async () => {
         try {
           await gate.connect();
         } catch (e) {
@@ -772,7 +772,7 @@ export class Onboarding {
 
   _view_motors() {
     const begin = () =>
-      this._work("Starting the setup on the hub…", async () => {
+      this._work("Starting the setup on the hub", async () => {
         await this._probe();
         if (!this.ports.length) {
           this.go("nomotors");
@@ -835,7 +835,7 @@ export class Onboarding {
   async _wiggle(port, nested = false) {
     this.sim = [];
     this._renderSim();
-    await this._work(`Wiggling the motor on port ${port}… watch the robot`, async () => {
+    await this._work(`Wiggling the motor on port ${port}: watch the robot`, async () => {
       await this.probe.wiggle(port);
       this.go("ask", { port, wiggling: false, sim: this.sim.slice() });
     }, nested);
@@ -848,7 +848,7 @@ export class Onboarding {
       this._next();
     };
     // "Wiggle it again" sits next to the question, in its own color: kids press it a few
-    // times to see what moves. (It is an .ob-actions, so "Wiggling…" shows in its place.)
+    // times to see what moves. (It is an .ob-actions, so "Wiggling" shows in its place.)
     return h(
       "div",
       {},
@@ -899,7 +899,7 @@ export class Onboarding {
 
   _view_check({ asked } = {}) {
     const drive = () =>
-      this._work(`Driving forward ${fmtLength(checkMm(unitsOf(this.draft)), unitsOf(this.draft))}…`, async () => {
+      this._work(`Driving forward ${fmtLength(checkMm(unitsOf(this.draft)), unitsOf(this.draft))}`, async () => {
         await this._probe();
         await this._build();
         await this.probe.straight(checkMm(unitsOf(this.draft)));
@@ -962,7 +962,7 @@ export class Onboarding {
     const len = (mm) => fmtLength(mm, units);
     const driveMm = asked || calibrationDrive(units);
     const drive = () =>
-      this._work(`Driving ${len(driveMm)}… then measure from the tape to the front of the robot`, async () => {
+      this._work(`Driving ${len(driveMm)}, then measure from the tape to the front of the robot`, async () => {
         await this._probe();
         await this._build();
         await this.probe.straight(driveMm);
@@ -1059,7 +1059,7 @@ export class Onboarding {
   _view_turn({ turned, count, angle = 0, result } = {}) {
     const units = unitsOf(this.draft);
     const spin = () =>
-      this._work("Spinning 4 whole turns… watch which way it ends up facing", async () => {
+      this._work("Spinning 4 whole turns: watch which way it ends up facing", async () => {
         await this._probe();
         await this._build();
         await this.probe.turn(TURN_DEG);

@@ -7,6 +7,8 @@
 // BASE_URL      where the app is served (default http://localhost:8000/)
 // PLAYWRIGHT_WS_ENDPOINT   connect to a running browser instead of launching one
 // SHOTS_DIR     where the screenshots go (default: a runforge-shots folder in the temp dir)
+// LOOK          classic | faceplate: run the whole suite in that look (DESIGN.md, "Looks");
+//               unset = the default look, as a first visit gets it
 //
 // Needs playwright-core (or playwright) where Node can find it, e.g. NODE_PATH.
 
@@ -26,6 +28,7 @@ try {
 
 const BASE = (process.env.BASE_URL || "http://localhost:8000/").replace(/\/?$/, "/");
 const SHOTS = process.env.SHOTS_DIR || join(tmpdir(), "runforge-shots");
+const LOOK = process.env.LOOK || "";
 const SIZES = [
   [1366, 768],
   [1024, 640],
@@ -127,6 +130,8 @@ try {
       }
     };
   });
+  // The look is kept in localStorage: set it before every load, so clearing storage keeps it.
+  if (LOOK) await context.addInitScript((look) => localStorage.setItem("runforge-look", look), LOOK);
   page = await context.newPage();
   page.on("pageerror", (e) => pageErrors.push(e.message));
   page.on("console", (m) => m.type() === "error" && pageErrors.push(m.text()));
@@ -135,6 +140,10 @@ try {
   await page.goto(BASE + "?fake=fast");
   await page.evaluate(() => localStorage.clear());
   await page.goto(BASE + "?fake=fast");
+  const look = LOOK || "classic";
+  assert.equal(await page.getAttribute("html", "data-look"), look);
+  assert.equal(await page.getAttribute("#look-css", "href"), look === "faceplate" ? "css/faceplate.css" : "css/app.css");
+  ok(`the ${look} look is loaded`);
   await page.waitForSelector("#onboarding:not([hidden]) [data-action=ob-connect]");
   assert.match(await page.textContent("#onboarding"), /Try it without a robot/);
   assert.match(await page.textContent("#onboarding"), /Load a setup file/);
@@ -799,14 +808,46 @@ try {
   await codeIs(program);
   ok("Reconnect lands paused at line 1 again; the code is kept");
 
+  // ------------------------------------------------------------ the look, switched in the settings
+  {
+    const other = look === "faceplate" ? "classic" : "faceplate";
+    const sheet = (l) => (l === "faceplate" ? "css/faceplate.css" : "css/app.css");
+    await page.click("[data-action=settings]");
+    assert.equal(await page.getAttribute(`[data-look-choice=${look}]`, "aria-pressed"), "true");
+    await page.click(`[data-look-choice=${other}]`);
+    await page.waitForFunction((href) => document.querySelectorAll("link[rel=stylesheet]").length === 1 && document.querySelector("#look-css")?.getAttribute("href") === href, sheet(other));
+    assert.equal(await page.getAttribute("html", "data-look"), other);
+    assert.equal(await page.evaluate(() => localStorage.getItem("runforge-look")), other);
+    assert.equal(await page.isVisible("[data-theme-choice=dark]"), other === "classic", "the Colors choice only in the classic look");
+    assert.equal(await state("s.state.phase"), "paused", "the hub stays connected: no reload");
+    await page.click(`[data-look-choice=${look}]`);
+    await page.waitForFunction((href) => document.querySelectorAll("link[rel=stylesheet]").length === 1 && document.querySelector("#look-css")?.getAttribute("href") === href, sheet(look));
+    await page.click("[data-action=settings-close]");
+    ok(`the look switches in the settings without a reload (${look} -> ${other} -> ${look}), and is remembered`);
+  }
+
   // ------------------------------------------------------------ dark and light
-  for (const theme of ["dark", "light"]) {
+  if (look === "faceplate") {
+    // Faceplate is dark only: a saved light theme is kept for the classic look, not used.
+    await page.evaluate(() => localStorage.setItem("runforge-theme", "light"));
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.reload();
+    await page.waitForSelector(".cl[data-line='2'] .num-tok");
+    assert.equal(await page.getAttribute("html", "data-theme"), "dark");
+    await page.click("[data-action=settings]");
+    assert.equal(await page.isVisible("[data-theme-choice=light]"), false, "no Colors choice");
+    await page.click("[data-action=settings-close]");
+    await page.evaluate(() => localStorage.removeItem("runforge-theme"));
+    await page.emulateMedia({ colorScheme: "dark" });
+    ok("faceplate is dark only: a saved light theme is ignored and the Colors choice is hidden");
+  } else for (const theme of ["dark", "light"]) {
     await page.evaluate((t) => localStorage.setItem("runforge-theme", t), theme);
     await page.reload();
     await page.waitForSelector(".cl[data-line='2'] .num-tok");
     assert.equal(await page.getAttribute("html", "data-theme"), theme);
     await shot(`24-theme-set-${theme}`);
   }
+  if (look !== "faceplate") {
   await page.click("[data-action=settings]");
   await page.click("[data-theme-choice=dark]");
   assert.equal(await page.getAttribute("html", "data-theme"), "dark");
@@ -815,6 +856,7 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem("runforge-theme")), null);
   await page.click("[data-action=settings-close]");
   ok("dark and light themes: saved as runforge-theme, set on <html>, switchable in the settings");
+  }
 
   // ------------------------------------------------------------ Clear run
   await page.click("[data-action=connect]");

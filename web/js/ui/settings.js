@@ -7,6 +7,7 @@ import { normalize, validate } from "../core/config.js";
 import { unitsOf } from "../core/units.js";
 import { openDialog } from "./dialogs.js";
 import { h, icon } from "./dom.js";
+import { LOOKS, lookNow, setLook } from "./look.js";
 import { THEMES, setTheme, themeSetting } from "./theme.js";
 
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -85,6 +86,28 @@ export function openSettings(app, { errors = [] } = {}) {
     h("p", { class: "hint" }, "Auto is dark, unless this computer is set to light. Saved in this browser only."),
   );
 
+  // ---- the look (a trial of two stylesheets; this browser only). Faceplate is dark only,
+  // so the Colors choice is hidden under it.
+  const LOOK_WORDS = { classic: "Classic", faceplate: "Faceplate" };
+  const lookBar = h("div", { class: "segmented look-switch", role: "group", "aria-label": "Look" });
+  const drawLook = () => {
+    const now = lookNow();
+    lookBar.replaceChildren(
+      ...Object.keys(LOOKS).map((l) =>
+        h("button", { type: "button", class: "seg", "data-look-choice": l, "aria-pressed": String(l === now), onclick: () => (setLook(l), drawLook()) }, LOOK_WORDS[l]),
+      ),
+    );
+    themeSection.hidden = now === "faceplate";
+  };
+  const lookSection = h(
+    "section",
+    { class: "settings-section" },
+    h("h3", {}, "Look"),
+    lookBar,
+    h("p", { class: "hint" }, "Two styles on trial: pick the one you like. Faceplate is dark only. Saved in this browser only."),
+  );
+  drawLook();
+
   // ---- inches or millimeters (part of the setup, so the exported file carries it)
   const unitsBar = h("div", { class: "segmented units-switch", role: "group", "aria-label": "Lengths in" });
   const drawUnits = () => {
@@ -121,6 +144,7 @@ export function openSettings(app, { errors = [] } = {}) {
     className: "wide settings",
     content: [
       errorBox,
+      lookSection,
       themeSection,
       unitsSection,
       arcSection,

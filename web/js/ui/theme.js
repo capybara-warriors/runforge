@@ -1,11 +1,13 @@
 // Dark or light. The setting is the screen's own business (not part of the setup file):
 // "auto" (the default: dark, unless the computer asks for light), "dark" or "light",
 // kept in localStorage under runforge-theme. The page gets data-theme="dark|light" on
-// <html>; the CSS has one set of color tokens per theme.
+// <html>; the CSS has one set of color tokens per theme. The Faceplate look (look.js) is dark
+// only: under it the theme is always "dark" and the setting is hidden, but kept.
 
 export const THEME_KEY = "runforge-theme";
 export const THEMES = ["auto", "dark", "light"];
-const BAR = { dark: "#0B1428", light: "#1B2A4A" }; // <meta name="theme-color">
+const BAR = { dark: "#0B1428", light: "#1B2A4A", faceplate: "#0A1428" }; // <meta name="theme-color">
+const faceplate = () => document.documentElement.dataset.look === "faceplate";
 
 export function themeSetting() {
   try {
@@ -20,6 +22,7 @@ const systemLight = () => Boolean(window.matchMedia?.("(prefers-color-scheme: li
 
 // The theme in use now: "dark" or "light".
 export function themeNow(setting = themeSetting()) {
+  if (faceplate()) return "dark";
   if (setting === "dark" || setting === "light") return setting;
   return systemLight() ? "light" : "dark";
 }
@@ -28,7 +31,7 @@ export function applyTheme(setting = themeSetting()) {
   const theme = themeNow(setting);
   document.documentElement.dataset.theme = theme;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", BAR[theme]);
+  if (meta) meta.setAttribute("content", faceplate() ? BAR.faceplate : BAR[theme]);
   return theme;
 }
 
