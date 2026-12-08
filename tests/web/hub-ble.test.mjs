@@ -259,11 +259,11 @@ test("profile 1.3.0 is the oldest accepted", async () => {
   assert.equal(hub.connected, true);
 });
 
-test("chooser closed -> cancelled", async () => {
+test("chooser closed -> canceled", async () => {
   const m = mockBluetooth();
-  m.cancel = new DOMException("User cancelled the requestDevice() chooser.", "NotFoundError");
+  m.cancel = new DOMException("User canceled the requestDevice() chooser.", "NotFoundError");
   const { hub } = newHub(m);
-  await assert.rejects(hub.connect(), isCode("cancelled"));
+  await assert.rejects(hub.connect(), isCode("canceled"));
   assert.equal(hub.connected, false);
 });
 

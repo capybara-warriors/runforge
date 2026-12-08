@@ -1,4 +1,4 @@
-// The map: the hero of the screen. An SVG in millimetres where forward is up.
+// The map: the hero of the screen. An SVG in millimeters where forward is up.
 //
 // The robot's world has x forward and y to the right (mm from the launch spot) and
 // headings clockwise-positive. On screen: sx = y, sy = -x, and an SVG rotate() is
@@ -163,16 +163,16 @@ export class MapView {
     const key = `${track}/${wheel}`;
     if (key === this.robotKey) return;
     this.robotKey = key;
-    const tyre = Math.max(8, wheel * 0.3);
-    const bodyW = Math.max(40, track - tyre * 1.2);
+    const tire = Math.max(8, wheel * 0.3);
+    const bodyW = Math.max(40, track - tire * 1.2);
     const length = Math.max(track * 1.25, wheel * 1.8);
     const front = -length * 0.62;
     const back = length * 0.38;
-    this.robotReach = Math.hypot(track / 2 + tyre / 2, Math.max(-front, back));
+    this.robotReach = Math.hypot(track / 2 + tire / 2, Math.max(-front, back));
     const nose = Math.min(bodyW * 0.32, length * 0.25);
     this.robot.replaceChildren(
-      svg("rect", { class: "robot-wheel", x: -track / 2 - tyre / 2, y: -wheel / 2, width: tyre, height: wheel, rx: 3 }),
-      svg("rect", { class: "robot-wheel", x: track / 2 - tyre / 2, y: -wheel / 2, width: tyre, height: wheel, rx: 3 }),
+      svg("rect", { class: "robot-wheel", x: -track / 2 - tire / 2, y: -wheel / 2, width: tire, height: wheel, rx: 3 }),
+      svg("rect", { class: "robot-wheel", x: track / 2 - tire / 2, y: -wheel / 2, width: tire, height: wheel, rx: 3 }),
       svg("rect", { class: "robot-body", x: -bodyW / 2, y: front, width: bodyW, height: back - front, rx: 8 }),
       // the nose: a bright arrow at the front, so the heading reads from across a table
       svg("path", {
@@ -183,7 +183,7 @@ export class MapView {
     );
     // The launch spot: the robot's footprint, dashed, where every run starts.
     this.launch.replaceChildren(
-      svg("rect", { class: "launch-box", x: -track / 2 - tyre / 2 - 6, y: front - 6, width: track + tyre + 12, height: back - front + 12, rx: 10 }),
+      svg("rect", { class: "launch-box", x: -track / 2 - tire / 2 - 6, y: front - 6, width: track + tire + 12, height: back - front + 12, rx: 10 }),
       svg("text", { class: "launch-label", x: 0, y: back + 34, "text-anchor": "middle" }, "START"),
     );
   }

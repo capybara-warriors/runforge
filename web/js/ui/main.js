@@ -8,7 +8,7 @@
 //   ?fake        the pretend hub everywhere (onboarding too), real localStorage
 //   ?fake=fast   the same, 20x faster (the end-to-end tests)
 
-import "./theme.js"; // first: the page gets its colours before anything draws
+import "./theme.js"; // first: the page gets its colors before anything draws
 import { INTERNAL_NAMES, simulate } from "../core/codegen.js";
 import * as configStore from "../core/config.js";
 import { lineMotion } from "../core/lines.js";
@@ -27,7 +27,7 @@ import { HubGate } from "./hubgate.js";
 import { installKeys } from "./keys.js";
 import { MapView, poseText } from "./map.js";
 import { Onboarding, connectHelp } from "./onboarding.js";
-import { miniPixels, pixelCanvas, spritePixels, titlePixels } from "./pixelart.js";
+import { brandContent } from "./brand.js";
 import { openSettings } from "./settings.js";
 import { openSong } from "./song.js";
 
@@ -137,17 +137,12 @@ const onboarding = new Onboarding($("#onboarding"), {
   differentRobot: () => differentRobot(),
 });
 
-// The header: the team's pixel art, RUNFORGE, the team name small, and the robot's name.
+// The header: the team's logo, RunForge, the team name small, and the robot's name.
 function drawBrand() {
   const cfg = session.config;
   const team = cfg.team && cfg.team !== "My Team" ? cfg.team : "";
   const name = configStore.robotName(cfg);
-  fill(
-    brand,
-    pixelCanvas(spritePixels(), 2, "The Capybara Warrior"),
-    h("div", { class: "brand-words" }, pixelCanvas(titlePixels("RUNFORGE"), 3, "RunForge"), team && pixelCanvas(miniPixels(team), 2, team)),
-    h("div", { class: "brand-robot", "data-value": "robot-name", title: "The robot" }, name),
-  );
+  fill(brand, ...brandContent(team, name));
   brand.dataset.team = team;
   brand.dataset.robot = name;
 }
@@ -207,7 +202,7 @@ async function reconnect() {
 // precise ("Bluetooth is switched off"), show that instead.
 function useHubMessage() {
   const e = gate.lastConnectError;
-  if (e && (e.code === "cancelled" || e.code === "unsupported")) {
+  if (e && (e.code === "canceled" || e.code === "unsupported")) {
     session.state.message = connectHelp(e);
     render();
   }
@@ -388,14 +383,14 @@ gate.check = async (name) => {
   }
   if (answer === "new") {
     setTimeout(() => onboarding.setUpThisOne(), 0);
-    throw new HubError("cancelled", `Set up ${name} first.`);
+    throw new HubError("canceled", `Set up ${name} first.`);
   }
   try {
     await hub.disconnect();
   } catch {
     // gone already
   }
-  throw new HubError("cancelled", "Connect again, then say which robot this is.");
+  throw new HubError("canceled", "Connect again, then say which robot this is.");
 };
 
 // "Same robot, renamed" | "Set up this one" | null (closed).

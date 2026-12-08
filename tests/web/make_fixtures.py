@@ -214,7 +214,7 @@ def hand_cases():
     j.motor("C", 90, speed=100)
     j.motor("C", 5)
     j.motor("C", -5)
-    cases["motor speeds and cancelling"] = j
+    cases["motor speeds and canceling"] = j
 
     j = Jog()
     j.note("start: wheels on the line")

@@ -78,10 +78,10 @@ export class WebBluetoothHub extends HubBase {
     } catch (e) {
       // NotFoundError is what the browser says when the chooser is closed without
       // picking anything.
-      if (e?.name === "NotFoundError") throw new HubError("cancelled", undefined, { cause: e });
+      if (e?.name === "NotFoundError") throw new HubError("canceled", undefined, { cause: e });
       // SecurityError: the chooser was opened too long after the click.
       if (e?.name === "SecurityError") {
-        throw new HubError("cancelled", "The Bluetooth chooser didn't open. Press Connect again.", { cause: e });
+        throw new HubError("canceled", "The Bluetooth chooser didn't open. Press Connect again.", { cause: e });
       }
       throw new HubError("unsupported", undefined, { cause: e });
     }

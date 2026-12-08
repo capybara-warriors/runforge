@@ -529,7 +529,7 @@ from pybricks.tools import wait
 LEFT_WHEEL = (${motorArgs(drive.left)})
 RIGHT_WHEEL = (${motorArgs(drive.right)})
 WHEEL_DIAMETER = ${num(drive.wheelDiameter)}  # mm
-AXLE_TRACK = ${num(drive.axleTrack)}  # mm, wheel centre to wheel centre
+AXLE_TRACK = ${num(drive.axleTrack)}  # mm, wheel center to wheel center
 
 # The attachment motors: port and the way that moves the arm "up".
 ${consts}

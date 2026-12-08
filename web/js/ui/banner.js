@@ -44,7 +44,7 @@ export class Banner {
 
   render(state) {
     const callout = state.callout in LOOKS ? state.callout : state.phase === "lost" ? "LOST" : state.callout ? String(state.callout) : "CONNECT";
-    // A word this screen doesn't know yet still shows, in the calm colour.
+    // A word this screen doesn't know yet still shows, in the calm color.
     const [tone, word, iconName, spins] = LOOKS[callout] || ["idle", callout, "robot", false];
     this.root.dataset.tone = tone;
     this.root.dataset.callout = callout;

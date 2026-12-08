@@ -497,7 +497,7 @@ export class Session {
       this.state.phase = "disconnected";
       this._say("CONNECT", message);
     };
-    if (code === "cancelled") off("No hub was picked. Press Connect and choose your hub from the list.");
+    if (code === "canceled") off("No hub was picked. Press Connect and choose your hub from the list.");
     else if (code === "unsupported") off("This browser can't use Bluetooth. Open RunForge in Chrome or Edge.");
     else if (code === "firmware") off("That hub needs Pybricks firmware 3.3 or newer. Install it at code.pybricks.com, then connect again.");
     else {

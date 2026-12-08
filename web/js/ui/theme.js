@@ -1,7 +1,7 @@
 // Dark or light. The setting is the screen's own business (not part of the setup file):
 // "auto" (the default: dark, unless the computer asks for light), "dark" or "light",
 // kept in localStorage under runforge-theme. The page gets data-theme="dark|light" on
-// <html>; the CSS has one set of colour tokens per theme.
+// <html>; the CSS has one set of color tokens per theme.
 
 export const THEME_KEY = "runforge-theme";
 export const THEMES = ["auto", "dark", "light"];

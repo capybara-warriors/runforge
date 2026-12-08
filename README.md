@@ -151,7 +151,7 @@ Saved attachments (a name and their gears) go in `attachments.json` next to `rob
 - **Two kinds of code.** *Step code* merges the moves into a few `straight()` / `turn(..., absolute=True)` lines. *Arc code* drives a straight where you drove a line and an `arc()` where you swerved, through every marked spot. It backs up where you backed up and stops wherever an arm moved.
 - **Whole numbers.** Pybricks truncates decimal arguments to `straight()`, `turn()` and `arc()`, so every number is rounded, and each leg starts from where the rounded previous leg really ends.
 
-`src/runforge/path_math.py` has the maths, and `src/runforge/app.py` has the terminal app. The web app is in `web/`; `web/DESIGN.md` says how it is put together.
+`src/runforge/path_math.py` has the math, and `src/runforge/app.py` has the terminal app. The web app is in `web/`; `web/DESIGN.md` says how it is put together.
 
 ## Developing
 

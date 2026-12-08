@@ -94,7 +94,7 @@ function cleanDirection(value) {
   if (typeof value !== "string") return null;
   const v = value.toLowerCase().replace(/[-_\s]/g, "");
   if (v === "clockwise" || v === "cw") return "clockwise";
-  if (v === "counterclockwise" || v === "ccw" || v === "anticlockwise") return "counterclockwise";
+  if (v === "counterclockwise" || v === "ccw" || v === "counterclockwise") return "counterclockwise";
   return value; // kept as typed, so validate() can say what's wrong with it
 }
 

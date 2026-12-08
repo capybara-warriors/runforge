@@ -1,4 +1,4 @@
-// The JS path maths and code generation against the Python app's own output on the same
+// The JS path math and code generation against the Python app's own output on the same
 // paths (tests/web/make_fixtures.py makes the fixtures from the real Python functions).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

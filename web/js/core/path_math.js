@@ -1,4 +1,4 @@
-// The path maths: turn a jogged path into code that goes exactly through every marked
+// The path math: turn a jogged path into code that goes exactly through every marked
 // spot, as one straight line where the robot drove one and as a smooth arc() where it
 // swerved. Headings are clockwise-positive like turn(); x = forward, y = right, in mm,
 // measured from the launch spot. A line-for-line port of src/runforge/path_math.py.
@@ -187,7 +187,7 @@ export function arcLeg(pose, spot, reverse = false) {
     const [more, end] = straightLeg([x, y, h], spot, reverse);
     return [lines.concat(more), end];
   }
-  // The circle's centre is on the spot's side of the robot. Backing up, the tail's right
+  // The circle's center is on the spot's side of the robot. Backing up, the tail's right
   // is the robot's left, so the side flips.
   const way = reverse ? -1 : 1;
   const radius = pyRound((way * (alpha > 0 ? 1 : -1) * dist) / (2 * Math.sin(toRadians(sweep / 2))));

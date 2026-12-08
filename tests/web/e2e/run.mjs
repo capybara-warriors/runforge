@@ -175,6 +175,7 @@ try {
   await page.click("[data-action=ob-check-yes]");
   ok("check drive: it drove straight forward");
 
+  await page.click("[data-units=mm]"); // an en-US browser starts in inches; this run measures in mm
   await page.click("[data-action=ob-drive-500]");
   await page.waitForSelector("[data-field=real-mm]");
   const went = Number(/really went (\d+) mm/.exec(await page.textContent(".sim-bubble"))[1]);
@@ -188,10 +189,14 @@ try {
   await page.click("[data-action=ob-next]");
 
   await page.click("[data-action=ob-spin]");
-  await page.waitForSelector("[data-field=real-deg]");
+  await page.waitForSelector("[data-count]"); // never measured: "did it do all 4 turns?" first
   const turned = Number(/really turned (\d+)/.exec(await page.textContent(".sim-bubble"))[1]);
   assert.ok(turned > 1400 && turned < 1480 && turned !== 1440, `turned ${turned}`); // off a little: something to correct
-  await page.fill("[data-field=real-deg]", String(turned));
+  await page.click("[data-count=about]");
+  await page.waitForSelector("[data-field=facing]");
+  // show the dial which way it faces: that many degrees short of (or past) where it started
+  await page.selectOption("[data-field=facing-way]", turned < 1440 ? "short" : "past");
+  await page.fill("[data-field=facing-deg]", String(Math.abs(turned - 1440)));
   await shot("05-calibrate-turn");
   await page.click("[data-action=ob-use-deg]");
   const axle = Math.round(((112 * 1440) / turned) * 10) / 10;
@@ -217,6 +222,14 @@ try {
   assert.equal(await page.getAttribute("#brand", "data-team"), "Test Team");
   assert.equal(await page.textContent("#brand [data-value=robot-name]"), "Test Robot");
   ok("the saved setup has the pretend robot's ports, directions and the calibrated sizes");
+
+  // The setup above measured in mm; the drive screen is checked in inches (the US default).
+  await page.click("[data-action=settings]");
+  await page.waitForSelector("dialog.settings[open]");
+  await page.click("[data-units-choice=in]");
+  await page.click("[data-action=settings-close]");
+  await page.waitForSelector("dialog[open]", { state: "detached" });
+  assert.equal((await saved()).units, "in");
 
   // ------------------------------------------------------------ connected: paused at the start
   const dbg = () => state("s.state.debug && { status: s.state.debug.status, cursor: s.state.debug.cursor }");
@@ -924,9 +937,9 @@ try {
   }, [arc.ms, sentBefore], { timeout: 10000 });
   const mid = await page.evaluate(() => window.__runforge.map.robotPose);
   await page.screenshot({ path: join(SHOTS, "28-arc-moving.png") });
-  // A right-hand arc from the launch spot facing ahead: its centre is radius mm to the right.
-  const centre = [0, arc.stmt.radius];
-  const off = Math.abs(Math.hypot(mid[0] - centre[0], mid[1] - centre[1]) - arc.stmt.radius);
+  // A right-hand arc from the launch spot facing ahead: its center is radius mm to the right.
+  const center = [0, arc.stmt.radius];
+  const off = Math.abs(Math.hypot(mid[0] - center[0], mid[1] - center[1]) - arc.stmt.radius);
   assert.ok(off < 5, `the robot is on the arc (${off.toFixed(1)} mm off; pose ${mid.map((n) => n.toFixed(0)).join(", ")})`);
   const angle = (Math.atan2(mid[0], arc.stmt.radius - mid[1]) * 180) / Math.PI; // how far round
   assert.ok(angle > arc.stmt.angle * 0.15 && angle < arc.stmt.angle * 0.85, `part-way round: ${angle.toFixed(0)}° of ${arc.stmt.angle}°`);

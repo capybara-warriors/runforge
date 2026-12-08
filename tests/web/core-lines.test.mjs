@@ -529,12 +529,12 @@ test("lineMotion: the robot follows the line's own shape, and ends where the lin
   near(lineMotion(lines, 0, speed).at(0.5), [100, 0, 0], "half a straight");
   // a turn on the spot: the place stays, the heading swings
   near(lineMotion(lines, 1, speed).at(0.5), [200, 0, 45], "half a turn");
-  // an arc: every point on the way is on the circle (radius 694, centre to the robot's right), not on the chord
+  // an arc: every point on the way is on the circle (radius 694, center to the robot's right), not on the chord
   const arc = lineMotion(lines, 2, speed);
-  const centre = [200 - 694, 0];
+  const center = [200 - 694, 0];
   for (const f of [0.1, 0.25, 0.5, 0.75, 0.9]) {
     const [x, y, h] = arc.at(f);
-    assert.ok(Math.abs(Math.hypot(x - centre[0], y - centre[1]) - 694) < 2, `at ${f} the robot is on the arc`);
+    assert.ok(Math.abs(Math.hypot(x - center[0], y - center[1]) - 694) < 2, `at ${f} the robot is on the arc`);
     assert.ok(Math.abs(h - (90 + 99 * f)) < 0.01, "and faces along it");
   }
   const mid = arc.at(0.5);

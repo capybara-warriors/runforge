@@ -194,7 +194,7 @@ test("importing garbage says what to do", () => {
   assert.throws(() => importText(JSON.stringify(bad)), (e) => e instanceof ConfigError && /both on port B/.test(e.message));
 });
 
-test("calibration maths", () => {
+test("calibration math", () => {
   assert.equal(calibratedWheel(56, 500, 492), 55.1);
   assert.equal(calibratedAxle(112, 1440, 1425), 113.2);
   assert.equal(calibratedWheel(56, 500, 500), 56);

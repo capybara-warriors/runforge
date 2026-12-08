@@ -1,12 +1,12 @@
 /* RunForge web. Dark by default: a deep navy screen, the team blue and white carry it;
    red, green and amber only appear where something needs noticing. Big type: it is
-   read from across a table. Every colour is a token below, one set per theme; the code
+   read from across a table. Every color is a token below, one set per theme; the code
    panel is an editor, so it is dark in both. */
 
 /* ---------------------------------------------------------------- tokens */
 
 :root {
-  /* state colours: the same in both themes, for meaning only */
+  /* state colors: the same in both themes, for meaning only */
   --red: #D92D27;
   --green: #15803D;
   --green-hover: #11692F;
@@ -317,7 +317,7 @@ code, pre { font-family: var(--mono); }
   opacity: 0;
 }
 .banner.spinning .spinner { opacity: 0.85; animation: spin 0.9s linear infinite; }
-/* One slim line: the state word, then what to do. The colour carries the state; the
+/* One slim line: the state word, then what to do. The color carries the state; the
    screen's height belongs to the map and the code. */
 .banner-text { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
 .banner-word {

@@ -47,7 +47,7 @@ Every method that touches the hub rejects with a `HubError` (`js/hub/errors.js`)
 | code | meaning |
 |---|---|
 | `unsupported` | this browser has no Web Bluetooth |
-| `cancelled` | the person closed the Bluetooth chooser |
+| `canceled` | the person closed the Bluetooth chooser |
 | `firmware` | not Pybricks firmware, or older than 3.3 (Pybricks profile 1.3.0) |
 | `timeout` | the hub stopped answering; the hub object has already emitted `disconnect` |
 | `compile` | the program did not compile; `error.lines` has the compiler's messages |

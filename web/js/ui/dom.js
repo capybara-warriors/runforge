@@ -58,7 +58,7 @@ export function typing() {
   return el.matches?.("input, textarea, select, [contenteditable=''], [contenteditable='true']") || false;
 }
 
-// Line-art icons, drawn on a 24 x 24 grid with the current text colour.
+// Line-art icons, drawn on a 24 x 24 grid with the current text color.
 const ICONS = {
   up: "M12 5v14M6 11l6-6 6 6",
   down: "M12 19V5M6 13l6 6 6-6",

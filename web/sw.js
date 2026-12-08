@@ -7,7 +7,7 @@
 // Change VERSION whenever PRECACHE changes; tests/web/ui-precache.test.mjs checks that
 // the list has every file the app can load, and only files that exist.
 
-const VERSION = "runforge-v6";
+const VERSION = "runforge-v7";
 
 const PRECACHE = [
   "./",
@@ -46,7 +46,6 @@ const PRECACHE = [
   "js/ui/main.js",
   "js/ui/map.js",
   "js/ui/onboarding.js",
-  "js/ui/pixelart.js",
   "js/ui/settings.js",
   "js/ui/song.js",
   "js/ui/syntax.js",

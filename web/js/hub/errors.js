@@ -2,7 +2,7 @@
 // screen can switch on; the message says it in plain words for a person to read.
 //
 //   unsupported    this browser has no Web Bluetooth (or Bluetooth is switched off)
-//   cancelled      the person closed the Bluetooth chooser
+//   canceled      the person closed the Bluetooth chooser
 //   firmware       not Pybricks firmware, or older than Pybricks 3.3 (profile 1.3.0)
 //   timeout        the hub stopped answering; the hub has already sent `disconnect`
 //   compile        the program did not compile; `lines` has the compiler's messages
@@ -11,7 +11,7 @@
 
 const MESSAGES = {
   unsupported: "This browser can't use Bluetooth. Try Chrome or Edge on a laptop.",
-  cancelled: "No hub was picked.",
+  canceled: "No hub was picked.",
   firmware: "That hub needs Pybricks firmware 3.3 or newer.",
   timeout: "The hub stopped answering.",
   compile: "The program has a mistake in it.",

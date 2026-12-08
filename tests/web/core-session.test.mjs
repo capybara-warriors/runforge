@@ -183,7 +183,7 @@ describe("connecting", () => {
 
   test("connect errors say what to do", async () => {
     for (const [code, phase, words] of [
-      ["cancelled", "disconnected", /No hub was picked/],
+      ["canceled", "disconnected", /No hub was picked/],
       ["unsupported", "disconnected", /Bluetooth/],
       ["firmware", "disconnected", /firmware 3\.3/],
       ["timeout", "lost", /Turn it off and on/],

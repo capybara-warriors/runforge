@@ -293,7 +293,7 @@ const ROBOT = {
   D: { kind: "arm", side: "LEFT" },
 };
 
-// The pretend wheels are a little smaller than the 56 mm printed on the tyre and the
+// The pretend wheels are a little smaller than the 56 mm printed on the tire and the
 // wheels a little closer together than 112 mm, like real ones always are, so with
 // those numbers it drives 98.4% of the way and turns 99% of the way. That gives
 // calibration something to correct. Tell it the right sizes and it comes out exact.
@@ -303,7 +303,7 @@ const TRUE_AXLE = (112 * 0.984) / 0.99;
 function direction(word) {
   const w = String(word).toLowerCase();
   if (w === "cw" || w === "clockwise") return "cw";
-  if (w === "ccw" || w === "counterclockwise" || w === "anticlockwise") return "ccw";
+  if (w === "ccw" || w === "counterclockwise" || w === "counterclockwise") return "ccw";
   return null;
 }
 
@@ -408,7 +408,7 @@ function nearest(target, current) {
 
 // Python's round(x, 2), printed the way Python prints it: 5.06, 91.17, 0.0, -0.0.
 // Python rounds the exact value the computer holds, and a true halfway case (only
-// possible for numbers like 0.125) goes to the even neighbour. JavaScript's toFixed
+// possible for numbers like 0.125) goes to the even neighbor. JavaScript's toFixed
 // goes away from zero instead, so the halfway case is handled here.
 export function pyRound2(x) {
   const negative = x < 0 || Object.is(x, -0);

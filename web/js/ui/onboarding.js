@@ -1388,7 +1388,7 @@ export function connectHelp(e) {
   const code = e && e.code;
   const own = e && e.message && !/^(No hub was picked\.|This browser can't use Bluetooth\. Try Chrome or Edge on a laptop\.)$/.test(e.message) ? e.message : "";
   if (code === "unsupported") return own || "This browser can't talk to a hub. Use Chrome or Edge on a laptop or Chromebook.";
-  if (code === "cancelled") return own || "No hub was picked. Press Connect, choose your hub in the list, then Pair. Not in the list? Turn the hub on: its light blinks blue.";
+  if (code === "canceled") return own || "No hub was picked. Press Connect, choose your hub in the list, then Pair. Not in the list? Turn the hub on: its light blinks blue.";
   if (code === "firmware") return "That hub needs Pybricks firmware 3.3 or newer. Install it at code.pybricks.com, then connect again.";
   if (code === "timeout") return "The hub stopped answering. Turn it off and on again, keep it close to the laptop, then try again.";
   return (e && e.message) || "Couldn't connect. Turn the hub off and on, then try again.";
