@@ -14,6 +14,7 @@
 // never zooms back in by itself, only when the view starts over (fitKey changes: the code
 // was cleared, or the run went back to the start).
 
+import { MM_PER_INCH, fmtLength } from "../core/units.js";
 import { svg, h } from "./dom.js";
 
 const MIN_SPAN = 800; // never zoom in closer than this many mm across
@@ -56,7 +57,12 @@ export class MapView {
   //   pins        [{number, name, pose}] must-hit spots
   //   fitKey      a value that changes when the view should start over (the code emptied)
   //   legend      [{kind, text}] what the lines mean
-  update({ config, pose, driving = false, codePath, arcPath, pins, fitKey, legend }) {
+//   units       "in" | "mm": the scale bar's (the code is mm whatever this says)
+  update({ config, pose, driving = false, codePath, arcPath, pins, fitKey, legend, units = "mm" }) {
+    if (units !== this.units) {
+      this.units = units;
+      this._placeScale();
+    }
     this._drawRobot(config);
     this.code.setAttribute("points", pointsAttr(codePath || []));
     this.arc.setAttribute("points", pointsAttr(arcPath || []));
@@ -139,13 +145,16 @@ export class MapView {
     this.grid.replaceChildren(...lines);
   }
 
-  // The scale bar is HTML over the map: 100 mm at the current zoom.
+  // The scale bar is HTML over the map: 100 mm (or 4 inches) at the current zoom.
   _placeScale() {
     if (!this.view) return;
     const rect = this.svg.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const scale = this.scale(); // px per mm
-    this.scaleBar.firstChild.style.width = `${Math.round(scale * 100)}px`;
+    const mm = this.units === "in" ? 4 * MM_PER_INCH : 100;
+    this.scaleBar.firstChild.style.width = `${Math.round(scale * mm)}px`;
+    const label = fmtLength(mm, this.units);
+    if (this.scaleBar.lastChild.textContent !== label) this.scaleBar.lastChild.textContent = label;
   }
 
   _drawRobot(config) {
@@ -223,14 +232,16 @@ function inside([minX, minY, maxX, maxY], [vx, vy, vw, vh], keep) {
   return minX >= vx + ex && minY >= vy + ey && maxX <= vx + vw - ex && maxY <= vy + vh - ey;
 }
 
-// "320 mm forward · 45 mm right · facing 37° right"
-export function poseText([x, y, heading]) {
+// "320 mm forward · 45 mm right · facing 37° right", or in inches
+// "12.6 in forward · 1.8 in right · facing 37° right" (units = "in" | "mm").
+export function poseText([x, y, heading], units = "mm") {
+  const len = (mm) => fmtLength(mm, units);
   const fwd = Math.round(x);
   const side = Math.round(y);
   let hd = ((Math.round(heading) % 360) + 540) % 360 - 180;
   if (hd === -180) hd = 180;
-  const a = fwd >= 0 ? `${fwd} mm forward` : `${-fwd} mm back`;
-  const b = side === 0 ? "0 mm sideways" : side > 0 ? `${side} mm right` : `${-side} mm left`;
+  const a = fwd >= 0 ? `${len(fwd)} forward` : `${len(-fwd)} back`;
+  const b = side === 0 ? `${len(0)} sideways` : side > 0 ? `${len(side)} right` : `${len(-side)} left`;
   const c = hd === 0 ? "facing straight ahead" : `facing ${Math.abs(hd)}° ${hd > 0 ? "right" : "left"}`;
   return `${a} · ${b} · ${c}`;
 }

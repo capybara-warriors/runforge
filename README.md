@@ -11,16 +11,18 @@ It was built for the Capybara Warriors' FIRST LEGO League season, and they're sh
 You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
 
 1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. Give the robot a name. RunForge wiggles each motor and asks what moved (the left wheel, rolling forward?), so there are no ports to look up, and it shows you the port letter it found. Two short calibration drives measure your wheels (you can skip them and do them later). Then say which attachments are on the robot and pick their gears from a list of LEGO gear sizes. The last screen lists everything RunForge now knows about your robot in plain words. It is always there under **Robot setup**: change one part when the robot changes, save the setup to a file to share with the rest of the team, or set up a different robot.
-2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it, and every move appears in the code panel as you make it: a few `straight()` and `turn()` lines. Pick how far each press goes with the step sizes (or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
-3. **Run it.** Put the robot back on the launch spot and press Enter. The code panel works like a debugger:
-   - **Run** (Enter) drives the code from the launch spot. **Step** (Space) drives one line and pauses.
+2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it, and every move appears in the code panel as you make it: a few `straight()` and `turn()` lines. Pick how far each press goes with the step sizes (10, 25, 50 or 100 mm, and 5, 10, 15 or 30 degrees; keys `1`–`4`, or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
+3. **Finish, carry it back, run it.** One rule for Enter: while the robot is live and away from the launch spot, Enter means **Finish**; once it has let go, Enter means **Run**.
+   - **Finish** (Enter) ends the program on the hub, so the motors let go and the wheels don't fight you when you pick the robot up. The code stays, and the cursor goes back to line 1.
+   - Carry the robot back to the launch spot. Nothing moves until you press **Run** (Enter) or **Step** (Space). Then the gyro gets ready (hands off) and it goes.
    - Click a line number to put a **breakpoint** there: Run pauses before that line.
-   - **Stop** (`x`) stops a moving robot at once. After a Stop, put the robot back on the launch spot and run from the top.
+   - **Stop** (`x`) is on screen whenever a run can move the robot, and stops it at once. Then carry it back and run again.
+   - At the end of a run the robot is still live, so the arrow keys can add more moves. Enter is Finish again, never a second run from where the robot stands.
 4. **Fix it.** This is the part worth learning: run to where it goes wrong, and fix it there.
-   - At a pause, the arrow keys nudge the robot, and what you nudge is written into the code right there. If the robot stopped 20 mm short, tap forward twice and `straight(200)` becomes `straight(220)`. Then Run or Step carries on with the rest.
-   - Click a **number** in the code to change it: type a new one, or press up and down to change it by the step size.
-   - Delete a line you don't want, or add a note (`#`).
-   - Paused part-way through, **Back to start** (`r`) ends the run, so you can put the robot on the launch spot and try the fixed code from the top. **Clear run** (`n`) empties the code.
+   - Paused part-way, **Continue** (Enter) runs on, **Step** (Space) does one line, and **Finish** (`f`) gives up this run so you can carry the robot back.
+   - At a pause, the arrow keys nudge the robot, and what you nudge is written into the code right there. If the robot stopped 20 mm short, tap forward twice and `straight(200)` becomes `straight(220)`. Then Continue or Step carries on with the rest.
+   - Click a **number** in the code to change it: type a new one, or press up and down to change it by the step size. While the robot is live, the line it has just done is the one to change, and the robot moves by the difference (`straight(99)` to `straight(199)` drives 100 mm on), so the robot and the code always agree. Lines it hasn't reached yet can change too (nothing moves). Lines it drove before that are locked: press Finish first. Once the robot has let go, any number can change and any line can go; nothing moves, and the next run uses them.
+   - Delete a line you don't want, or add a note (`#`). **Clear run** (`n`) empties the code.
 5. **Copy it.** Three ways, depending on what your team already has:
    - **Just the moves**, to paste into a program you already have. The settings say what your program calls the robot and its motors.
    - **A complete program** that runs as pasted into Pybricks Code.
@@ -29,17 +31,19 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
 | Keys | What they do |
 |---|---|
 | ← ↑ → ↓ | drive (up/down = straight, left/right = turn) whenever the robot is waiting; the moves go into the code where the robot is |
-| `[` `]` or `1`–`5` | step size |
+| `[` `]` or `1`–`4` | step size (`1`–`5` for the motor keys) |
 | `u` | undo the last move |
 | `#` | add a note to the code |
 | `m` | motor keys and back: ← → pick an attachment motor, ↑ ↓ turn it one step |
-| Enter | run the code from the launch spot (or carry on from a pause) |
+| Enter | the main button: **Run** (once the robot has let go), **Continue** (at a pause), **Finish** (at the end, or while you drive) |
 | Space | step: run one line, then pause |
-| `x` | stop the robot now |
-| `r` | back to the start |
+| `f` | Finish from a pause part-way: give up this run and carry the robot back |
+| `x` | stop the robot now (while a run moves it) |
 | `b` | breakpoint on the picked line |
 | `n` | clear the run (empties the code) |
 | `c` | copy the code |
+
+The keys that work right now are always under the step sizes, as big keycaps: click one and it does what its key does. The position under the map and the map's scale are in inches or millimeters (inches in a US English browser, millimeters elsewhere); the code and the step sizes are always millimeters, because that is what Pybricks uses.
 
 The code is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()` and `wait()` lines, and notes. The app comes in dark and light (it follows your computer; the settings can fix one).
 

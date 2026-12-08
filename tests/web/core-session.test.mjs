@@ -114,7 +114,9 @@ const check = (session) => {
 function makeSession({ lines = null, breaks = [], storage = new MemoryStorage(), config = {}, song = "off" } = {}) {
   if (lines) storage.setItem(PROGRAM_KEY, JSON.stringify({ lines, breaks: { steps: breaks, arc: [] } }));
   if (storage.getItem("runforge.song.v1") === null) storage.setItem("runforge.song.v1", JSON.stringify({ choice: song }));
-  return watched(new Session({ config: { ...defaults(), ...config }, storage }));
+  const session = watched(new Session({ config: { ...defaults(), ...config }, storage }));
+  session.setStep(0); // 10 mm · 5° a press: the numbers these tests were written with
+  return session;
 }
 
 // Connected, the debug program running, paused at line 1.
@@ -443,7 +445,7 @@ describe("the arrow keys at a pause", () => {
     assert.deepEqual(hub.writes.filter((w) => w.startsWith("A ")), [`A D ${MOTOR_SPEED} ${MOTOR_STEPS[4]}`, `A D ${MOTOR_SPEED} -90`, `A D ${MOTOR_SPEED} -90`]);
     assert.deepEqual(code(session), [`left_arm.run_angle(${MOTOR_SPEED}, -90)  # motor degrees`], "one line: the presses add up");
     session.setKeys("drive");
-    assert.equal(session.state.stepIndex, 1, "the drive keys keep their own step");
+    assert.equal(session.state.stepIndex, 0, "the drive keys keep their own step");
     check(session);
   });
 
@@ -1120,9 +1122,10 @@ describe("changing a number keeps the robot and the code together", () => {
 });
 
 describe("step sizes and landing", () => {
-  test("the presets: 5, 10, 25, 50, 100 mm and 1, 5, 10, 15, 30 degrees", () => {
-    assert.deepEqual(STEPS.map((s) => s[0]), [5, 10, 25, 50, 100]);
-    assert.deepEqual(STEPS.map((s) => s[1]), [1, 5, 10, 15, 30]);
+  test("the presets: 10, 25, 50, 100 mm and 5, 10, 15, 30 degrees", () => {
+    assert.deepEqual(STEPS.map((s) => s[0]), [10, 25, 50, 100]);
+    assert.deepEqual(STEPS.map((s) => s[1]), [5, 10, 15, 30]);
+    assert.equal(new Session({ config: defaults() }).state.stepIndex, 1, "25 mm · 10° to begin with");
   });
 
   test("a move that lands within the tight tolerance is written as asked; further off, as the robot really did", async () => {
@@ -1137,7 +1140,7 @@ describe("step sizes and landing", () => {
     await press(session, "forward");
     assert.deepEqual(code(session), ["robot.straight(14)"], "6 mm short is real: 10 + 4");
     // a 5 degree turn that the gyro reads as 5.065 (the pretend hub's gyro) is written as 5
-    session.setStep(1);
+    session.setStep(0);
     await press(session, "right");
     assert.equal(code(session).at(-1), "robot.turn(5, absolute=True)");
   });

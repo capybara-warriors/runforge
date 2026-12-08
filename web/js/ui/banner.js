@@ -1,5 +1,5 @@
 // The state banner: one big word with an icon, always visible, readable from across a
-// table. Its colour backs the word up (red = hands off / lost, green = ready / done,
+// table. Its color backs the word up (red = hands off / lost, green = ready / done,
 // amber = stopped / motor keys); the word and the icon say it on their own too.
 
 import { h, icon, setText, show } from "./dom.js";
@@ -17,6 +17,7 @@ const LOOKS = {
   PAUSED: ["green", "PAUSED", "pause", false],
   DONE: ["green", "DONE", "flag", false],
   STOPPED: ["amber", "STOPPED", "stop", false],
+  "CARRY BACK": ["amber", "CARRY BACK", "hand", false], // Finish: the robot let go, to be carried to the launch spot
   LOST: ["red", "LOST", "warn", false],
 };
 

@@ -82,6 +82,7 @@ GG 12,36 -                           set_gears(left=[12, 36])   (left, then righ
 G C 12,28/12,20                      gears on motor C, picked in the app (G C - = none)
 W 500                                wait(500)
 S 350 350                            (speeds: run speed for code lines, a calmer one for the arrow keys)
+S 150 90 1                           (the arrow keys' speed, with their tight landing: see below)
 X                                    (let go of the wheels, when the code has finished)
 N                                    (start the song: see "The song")
 Q                                    (quit)
@@ -92,6 +93,20 @@ It prints `CALIBRATING`, `BAT`, `DEBUG READY`, then `AT d h c d` (distance mm, h
 `robot.reset()` runs once, at the green light, so heading 0 is the way the robot faces on the launch spot, and the program keeps running through every pause, change and arrow key until it is stopped or sent back to the start. So the heading that `turn(..., absolute=True)` counts from never changes in the middle of a run: Pybricks measures an absolute turn in the drive base's own heading, the one `robot.angle()` reports (`pbio_drivebase_drive_turn` in `lib/pbio/src/drivebase.c`), and an arrow-key turn moves along that same heading.
 
 Absolute turns need Pybricks 4.0 or newer (they arrived in 4.0.0b5).
+
+### Arrow-key moves land where they were asked
+
+Round 7 found a 10 mm press written as `straight(7)`, a 25 as 24, a 5° turn as 2°. From the Pybricks source (`pybricks-micropython`, master, December 2026):
+
+- A drive base move counts as done (`pbio_control_check_completion` in `lib/pbio/src/control.c`) once its planned time is over, it moves slower than the speed tolerance, and it is within the position tolerance of the target. With `then=Stop.HOLD` (the default) the controller then keeps pulling the robot onto the target.
+- The drive base's default position tolerance is `actuation_max / pid_kp` (`drivebase_adopt_settings` in `lib/pbio/src/drivebase.c`), which for SPIKE motors (precision profile 11, kp halved for drive bases) comes to about 26 degrees of wheel turn: roughly 13 mm of distance with 56 mm wheels, and roughly 13 degrees of heading with a 112 mm axle. The speed tolerance is 50 degrees per second of wheel turn (about 24 mm/s).
+- Our program printed `AT` straight after that "done", so it read the robot up to 13 mm or 13 degrees before it had finished pulling in. That is how we read it, not how far it drove: the next relative move starts from the previous target while HOLD is active (`pbio_control_start_position_control_relative`), so the robot itself does not pile the shortfall up.
+
+What changed: the arrow keys (and undo, and a changed number on the line just done) send `S 150 90 1`, which sets `robot.distance_control.target_tolerances(speed=10, position=2)` and `robot.heading_control.target_tolerances(speed=10, position=1)` (public API, in mm, mm/s, degrees, degrees per second) and makes each move wait for that tight "done" before it answers, for at most 3 s (a robot pushing on a wall never gets there; then it reports where it is). The `S` before code lines puts the drive base's own tolerances back, so a run drives exactly as the copied code does. Settings these for a robot that is holding is allowed (the setter has no "control active" check).
+
+Then, in `_moved()`: a move that landed within that tolerance of what was asked (2 mm, 1 degree) is written as the number asked for; further off, as measured. Why the asked number: inside the tolerance the robot is where it was asked to be as far as the firmware can tell, and it keeps holding that target, so the next move starts from there; writing 9 for a 10 would put an error into the code that the robot doesn't have. Further off (a wheel against a wall, a mission model in the way) the difference is real, and the code says what really happened, as it always did.
+
+Unverified on a hub: whether 2 mm / 1 degree is reachable on a mat (the drive base has no integral term, so a tight tolerance takes proportional torque alone; the 3 s cap keeps it from hanging if not). On the robot: press 10 mm forward ten times and measure (should be 100 mm, within a few mm), and turn 5 degrees six times (30 degrees). If a press now takes noticeably long to finish (about 3 s), the tolerance is too tight for that robot: tell us.
 
 **`# runforge:setup`**: used by the first-run setup, before the app knows anything about the robot.
 
@@ -150,9 +165,35 @@ With arcs on there is a second view, "Smooth arcs": `arcCode()` over `movesFromL
 
 There are no attempts and no recording phase. Whenever the hub program is running and no line is moving, the arrow keys drive and what they drive is written into the code where the robot is.
 
+`session.stage()` is what the drive screen is doing, and the buttons and keys follow it (round 7):
+
+| stage | the robot | buttons (Enter is the first) |
+|---|---|---|
+| `offline` | no hub | Run, Step (off) |
+| `released` | no program on the hub: the wheels are loose, carry it to the launch spot | Run, Step |
+| `start` | live on the launch spot, nothing driven yet | Run, Step |
+| `sending` | the program is going over, the gyro is getting ready | Stop |
+| `running` | a code line moves it | Stop, Step (= pause after this line) |
+| `paused` | live part-way through the code | Continue, Step, Finish (`f`) |
+| `plotting` | live at the end of the code (after driving, or after a run): the arrow keys write the code | Finish |
+| `ending` | Finish or Stop was pressed | none |
+
+One rule for Enter (`session.primary()`): live and away from the launch spot it never starts a run from the top: Finish at the end, Continue part-way. Released (or live on the launch spot) it is Run. `go()` and `step()` at the end refuse with a message. **Finish** (`session.finish()`; `restart()` is the old name) ends the hub program, which coasts every motor and stops the drive base (`pbio_main_stop_application_resources` → `pbio_port_stop_user_actions` → `pbio_dcmotor_reset`, Pybricks `lib/pbio`), so the robot can be picked up without the wheels fighting; the cursor goes to line 1 and nothing moves until Run or Step. A move the arrow keys are making lands first. `r` is gone: Finish is one concept with one name. Stop (`x`) is on screen, and the key works, only while a run can move the robot.
+
+**Changing the code keeps the robot and the code together** (`session.canChange(i, "number" | "delete")` → `{ ok, moves }` or `{ ok: false, error }`):
+
+- released: any number, any line; nothing moves, the next run uses it.
+- live, a line the robot hasn't reached: it changes (or goes); nothing moves.
+- live, the line it has just done (the last code line before the cursor): a number changes and the robot moves by the difference, through the same path as an arrow key (`_difference()`: `F` the difference for `straight`, `T` the difference for a relative turn, `H` the new heading for an absolute one, `R` the extra angle for an arc (a new radius is refused), `A` the difference for a motor line; a speed or a wait moves nothing). It can't be deleted (u undoes arrow-key moves).
+- live, a line before that: locked; a click says "Press Finish, then change it".
+
+Rob's brief said lines ahead of the robot should be locked too ("Step to this line to change it"). They are left open: nothing has moved for them, so nothing can get out of step, and on the launch spot (stage `start`, where there is no Finish button) they are the only way to change the code without running it.
+
+**Run as** switches whenever the robot isn't moving: live away from the launch spot it finishes first, switches once the program has ended, and says to carry the robot back.
+
 `state.phase` is one of `disconnected`, `connecting`, `ready` (connected, no program on the hub: the robot belongs on the launch spot), `uploading`, `calibrating`, `driving` (a code line is moving the robot), `paused` (waiting: the arrow keys drive), `lost`.
 
-`state.callout` is the big word: `CONNECT`, `SEARCHING`, `LOST`, `UPLOADING`, `HANDS OFF`, `READY` (at the start), `DRIVE` (nothing left to run here: the arrow keys add code), `DRIVING`, `PAUSED`, `DONE`, `STOPPED`, `MOTOR` (waiting, with the motor keys on).
+`state.callout` is the big word: `CONNECT`, `SEARCHING`, `LOST`, `UPLOADING`, `HANDS OFF`, `CARRY BACK` (after Finish), `READY` (at the start), `DRIVE` (nothing left to run here: the arrow keys add code), `DRIVING`, `PAUSED`, `DONE`, `STOPPED`, `MOTOR` (waiting, with the motor keys on).
 
 ```js
 state.kind                    // "steps" | "arc": which code is on screen and runs ("arc" only with arcs on)
@@ -173,7 +214,8 @@ session.toggleBreak(i, kind?)      // on a note or empty line it lands on the ne
 
 session.numbers(i)                 // [{start, end, value, unit}]: the numbers in line i that can be changed;
                                    //   start/end are positions in the shown text, unit is "mm" | "deg" | "ms" | "speed"
-session.setNumber(i, n, value)     // {ok: true} | {ok: false, error}; value is a number or the text typed
+session.setNumber(i, n, value)     // {ok: true} | {ok: false, error}; value is a number or the text typed;
+                                   //   on the line just done (robot live) the robot moves by the difference
 session.deleteLine(i)              // true | false
 session.note(text, i = null)       // a note before line i, or (null) where the robot is; true | false
 session.startOver()                // empty the program and go back to the start
@@ -182,17 +224,20 @@ await session.go()                 // Run
 await session.step()               // one line, then pause
 await session.stop()               // stop the robot now
 session.canStop()                  // is anything moving or being sent? (Stop is live only then)
-await session.restart()            // back to the start
+await session.finish()             // Finish: the hub program ends, the robot lets go (restart() is the old name)
+session.stage()                    // see the table above
+session.primary()                  // what Enter does now: "run" | "continue" | "finish" | null
+session.canChange(i, what)         // may line i change now, and does the robot move: see above
 ```
 
 - `connect()` sends the program and pauses at line 1 (`cursor` 0), so the arrow keys drive straight away. With an empty program that is also the end: drive, and the code appears.
-- `go()`: with no program on the hub it sends it and runs from the top; at a pause it carries on from the cursor; at the end of the code it starts again from the top (so the robot must be back on the launch spot). It stops at the next breakpoint or the end. `step()` is the same for one line.
+- `go()`: with no program on the hub it sends it and runs from the top; at a pause it carries on from the cursor; at the end of the code it refuses (Finish first). It stops at the next breakpoint or the end. `step()` is the same for one line.
 - An arrow key with no program on the hub sends it and pauses at line 1; that press does not drive.
 - A breakpoint pauses before its line runs. Run from a pause does not stop again on the line it is paused at.
 - While `phase === "paused"`, `move()`, `nudge()`, `undo()`, `mark()` work. What they drive is written into the step code at the cursor as it happens, merged by the step-code rules (and into the line before, when that is the same kind of move: `straight(200)` plus two 10 mm presses becomes `straight(220)`). `cursor` moves past the new lines; `go()` / `step()` carry on with the rest. `undo()` takes back the moves made since the last Run, Step or change to the code.
-- Only the step code can be changed, and only while nothing is moving: `setNumber`, `deleteLine`, `note` and the arrow keys refuse (with a message) while a line moves or while the arc view is on screen.
+- Only the step code can be changed, and only while nothing is moving: `setNumber`, `deleteLine`, `note` and the arrow keys refuse (with a message) while a line moves or while the arc view is on screen. While the robot is live, `canChange()` above decides which lines.
 - A line the hub couldn't do (`ERR`, or a `run_angle` on a motor that isn't plugged in) pauses the run with that line still next.
-- `stop()` and `restart()` both end the program on the hub, as does the hub's own button: `state.debug` is `null`, `phase` is `ready`, and the message says to put the robot back on the launch spot. `stop()` is for a robot that is moving (`canStop()`); at a pause it only says to use Back to start.
+- `stop()` and `finish()` both end the program on the hub, as does the hub's own button: `state.debug` is `null`, `phase` is `ready` (stage `released`), and the message says to carry the robot back to the launch spot. `stop()` is for a robot that is moving (`canStop()`); at a pause it only says to use Finish.
 - The map drives the robot along a line while it moves. `session.movingSince` is when the line in `debug.current` was sent (ms, `Date.now()`), and `lineMotion(lines, i, RUN_SPEED)` (`lines.js`; lines in RunForge's own names, of the kind being run) gives `{ from, to, ms, at(fraction) }`: `at()` is the pose that far along the line's own shape (a straight, a turn on the spot the short way round, an arc), `ms` about how long the hub takes (it speeds up, cruises, slows down). The pretend hub takes that long too. When the line lands the robot settles on the end of the line.
 - The smooth arcs are a second way to run the same path, not a second program. `state.kind` is kept with the program, so a reload comes back to the same view. An arrow key in the arcs view at the start or at the end switches back to the steps and drives (`session.switchedToSteps` is when, for a brief notice); in the middle of an arcs run it only says what to do.
 - `state.attach` is the gears on the attachment motors right now: none when the program starts, then whatever a `set_gears` line or `putOn()` (at a pause) put on.
@@ -259,3 +304,11 @@ ratioWords(gears)                 // "the arm turns 3 times slower than the moto
 ```
 
 `measured.motors` is set when the wiggle-and-ask answers are in, `measured.wheel` / `measured.axle` when that calibration drive is done; skipping a step leaves its flag false and the summary says so.
+
+## The drive screen's buttons and keys (`js/ui/`)
+
+- The toolbar shows only the buttons that can act in the current `session.stage()` (`toolsFor()` in `main.js`); the primary one is blue and is what Enter does. Finish's key is Enter when it is primary, `f` at a pause.
+- The key hints under the step sizes (`keyHints()` in `main.js`, drawn by `controls.js`) are big white keycaps with one or two short words, one row that wraps rather than cuts. Every hint is a button: one key, one button (keycap and words); the arrows are a keycap button each. Every key that does something in a stage has a button or a hint there.
+- Step sizes: 10 mm · 5°, 25 mm · 10° (the default), 50 mm · 15°, 100 mm · 30°; keys `1`–`4` and `[` `]`. Nothing smaller: on a real robot a 1° turn is about 1 mm at the wheel, inside the gear lash, and a 5 mm or 1° command may land inside the drive base's tolerance without moving. The motor keys keep their five steps (keys `1`–`5`). The buttons say mm (what the code says); in inches they add "≈ 0.4 in" small beside it.
+- The position readout under the map (`poseText(pose, units)`) and the map's scale bar (100 mm or 4 in) use `unitsOf(config)` / `fmtLength`.
+- Numbers in the code panel: `.num-tok.live` on the line just done (changing it moves the robot), `.num-tok.locked` on lines the robot drove before that (a click shows the reason under the line).

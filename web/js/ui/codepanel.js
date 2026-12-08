@@ -1,5 +1,6 @@
-// The code panel: the centre of the screen, an old-school debugger for the one program.
-// A toolbar (Run / Continue / Run again, Step, Stop, Back to start), a line-number gutter (click it:
+// The code panel: the center of the screen, an old-school debugger for the one program.
+// A toolbar (Run / Continue, Step, Finish, Stop: only the ones that can act now), a
+// line-number gutter (click it:
 // a breakpoint), the line about to run (an arrow and a band), the lines that have run
 // (dim, with a tick), the line moving now (a stronger band) and an "end" row where the
 // arrow keys write their moves.
@@ -7,21 +8,24 @@
 // Nothing is typed as code: the numbers in a line are quiet tokens. Click one (or e / F2
 // on the selected line) and it becomes a small number field: type, or Up / Down by the
 // step size, then Enter. The session checks the number; its words show under the line.
+// While the robot is live only some lines can change (session.canChange()): the line it
+// has just done shows its numbers as "live" (changing one moves the robot), the lines it
+// drove before that are locked and say why when clicked.
 
 import { h, icon, setText, show } from "./dom.js";
 import { highlight } from "./syntax.js";
 
 const isCode = (line) => line.trim() !== "" && !line.trim().startsWith("#");
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-const UNIT_WORDS = { mm: "millimetres", deg: "degrees", ms: "milliseconds", speed: "speed" };
+const UNIT_WORDS = { mm: "millimeters", deg: "degrees", ms: "milliseconds", speed: "speed" };
 
 // With arcs on in the settings, "Run as: Steps | Smooth arcs" picks how the same path is
 // run. The arcs view says what it is in one line (and warns when no spots are marked);
 // the steps view has a quiet "Mark a spot" button.
 //
-// actions: { go(), step(), stop(), restart(), copy(), clearRun(), setTab(kind), mark(),
-//            toggleBreak(i), numbers(i), setNumber(i, n, text), nudgeSize(unit),
-//            deleteLine(i), changed() }
+// actions: { go(), step(), stop(), finish(), copy(), clearRun(), setTab(kind), mark(),
+//            toggleBreak(i), numbers(i), canChange(i, what), setNumber(i, n, text),
+//            nudgeSize(unit), deleteLine(i), changed() }
 export class CodePanel {
   constructor(root, actions) {
     this.root = root;
@@ -61,13 +65,15 @@ export class CodePanel {
     this.stepBtn = tool("step", "stepOver", "Step", "Space", () => actions.step());
     this.stepBtn.title = "Run one line, then wait (Space)";
     this.stopBtn = tool("stop", "stop", "Stop", "x", () => actions.stop());
-    this.restartBtn = tool("restart", "restart", "Back to start", "r", () => actions.restart());
-    this.restartBtn.title = "Back to the start: put the robot back on the launch spot (r)";
+    this.stopBtn.title = "Stop the robot now (x)";
+    // Finish: the robot lets go, to be carried back to the launch spot. Its key is
+    // Enter when it is the main button (plotting, the end of a run), f at a pause.
+    this.finishBtn = tool("finish", "restart", "Finish", "f", () => actions.finish());
     this.copyBtn = tool("copy", "copy", "Copy", "c", () => actions.copy());
     this.copyBtn.title = "Copy the code (c)";
     this.clearBtn = h("button", { type: "button", class: "clear-btn", "data-action": "clear-run", title: "Clear run: empty the code (n)", "aria-keyshortcuts": "n", onclick: () => actions.clearRun() }, icon("trash", 18), "Clear run", h("kbd", {}, "n"));
     this.markBtn = h("button", { type: "button", class: "mark-btn", "data-action": "mark-spot", title: "Mark a must-hit spot where the robot is now: the smooth arcs pass through it (p)", "aria-keyshortcuts": "p", onclick: () => actions.mark() }, icon("pin", 16), "Mark a spot", h("kbd", {}, "p"));
-    this.toolbar = h("div", { class: "code-toolbar", role: "toolbar", "aria-label": "Run the code" }, this.runBtn, this.stepBtn, this.stopBtn, this.restartBtn);
+    this.toolbar = h("div", { class: "code-toolbar", role: "toolbar", "aria-label": "Run the code" }, this.runBtn, this.stepBtn, this.finishBtn, this.stopBtn);
 
     // The arcs view: what it is, and a warning when no spots are marked.
     this.arcNote = h("div", { class: "code-note", "data-value": "arc-note" }, "Smooth arcs: the same path as one flowing drive. To change the path, switch to Steps (s).");
@@ -149,6 +155,13 @@ export class CodePanel {
       return true;
     }
     if (this.field && this.field.i === i && this.field.n === n) return true;
+    const rule = this.actions.canChange(i, "number");
+    if (rule && !rule.ok) {
+      if (this.field && !this._commit()) return true;
+      this.sel = i;
+      this._flash(i, rule.error);
+      return true;
+    }
     if (this.field && !this._commit()) return true; // the open one has a bad number
     const nums = this.actions.numbers(i) || [];
     if (!nums.length || n < 0 || n >= nums.length) return false;
@@ -256,6 +269,8 @@ export class CodePanel {
     if (!v || !v.editable) return;
     if (v.moving) return this._flash(i, "Wait until the robot stops, then change the code.");
     if (this.field) this._close(false);
+    const rule = this.actions.canChange(i, "delete");
+    if (rule && !rule.ok) return this._flash(i, rule.error);
     if (!this.actions.deleteLine(i)) return this._flash(i, "That line can't be deleted now.");
     const n = Math.max(0, v.lines.length - 1);
     if (this.sel !== null) this.sel = n ? Math.min(this.sel, n - 1) : null;
@@ -279,10 +294,11 @@ export class CodePanel {
   // ------------------------------------------------------------ drawing
 
   // view: { lines, kind, arcs, debug: {cursor, current, status, jogged} | null, breaks: [i],
-  //         editable, moving, status, empty, run: {label, sub, title, enabled}, atEnd, canStep,
-  //         canStop, canRestart, canCopy, canClear, mark: null | {enabled}, arcWarn,
+  //         editable, moving, status, empty, tools, canSwitch, canCopy, canClear,
+  //         mark: null | {enabled}, arcWarn, rules: [canChange(i) result] | null,
   //         flash: null | {lines: Set, nums: Map(i -> Set(n)), until} }
-  //   atEnd: the cursor is past the last line: Run again is the one main button.
+  //   tools: { run: null | {label, title, enabled, primary}, step: null | {enabled, title},
+  //            finish: null | {enabled, primary}, stop: null | {enabled} }: null = not on screen
   //   flash: lines (and numbers in them) an arrow key just added or changed.
   render(view, { scrollToSel = false } = {}) {
     if (this.view && this.view.kind !== view.kind) {
@@ -305,20 +321,36 @@ export class CodePanel {
     this.root.dataset.status = view.debug ? view.debug.status : "start";
     this.root.dataset.kind = view.kind;
 
-    // toolbar
-    setText(this.runLabel, view.run.label);
-    setText(this.runSub, view.run.sub || "");
-    show(this.runSub, Boolean(view.run.sub));
-    this.runBtn.title = `${view.run.title} (Enter)`;
-    this.runBtn.disabled = !view.run.enabled;
-    this.runBtn.classList.toggle("primary", Boolean(view.run.enabled));
-    this.stepBtn.disabled = !view.canStep;
-    this.stepBtn.classList.toggle("quiet", Boolean(view.atEnd)); // still there, but Run again is the thing to press
-    this.stopBtn.disabled = !view.canStop;
-    this.stopBtn.classList.toggle("armed", Boolean(view.canStop));
-    this.stopBtn.title = view.canStop ? "Stop the robot now (x)" : "Stop the robot now (x): nothing is moving";
-    this.restartBtn.disabled = !view.canRestart;
-    show(this.restartBtn, Boolean(view.canRestart)); // only there when it can do something: part-way through a run
+    // toolbar: only the buttons that mean something now
+    const t = view.tools;
+    show(this.runBtn, Boolean(t.run));
+    if (t.run) {
+      setText(this.runLabel, t.run.label);
+      show(this.runSub, false);
+      this.runBtn.title = `${t.run.title} (Enter)`;
+      this.runBtn.disabled = !t.run.enabled;
+      this.runBtn.classList.toggle("primary", Boolean(t.run.enabled && t.run.primary));
+    }
+    show(this.stepBtn, Boolean(t.step));
+    if (t.step) {
+      this.stepBtn.disabled = !t.step.enabled;
+      this.stepBtn.title = `${t.step.title || "Run one line, then wait"} (Space)`;
+    }
+    show(this.finishBtn, Boolean(t.finish));
+    if (t.finish) {
+      const key = t.finish.primary ? "Enter" : "f";
+      this.finishBtn.disabled = !t.finish.enabled;
+      this.finishBtn.classList.toggle("primary", Boolean(t.finish.enabled && t.finish.primary));
+      setText(this.finishBtn.querySelector("kbd"), key);
+      this.finishBtn.setAttribute("aria-keyshortcuts", key);
+      this.finishBtn.title = `Finish: the robot lets go, so you can carry it back to the launch spot (${key})`;
+    }
+    show(this.stopBtn, Boolean(t.stop));
+    if (t.stop) {
+      this.stopBtn.disabled = !t.stop.enabled;
+      this.stopBtn.classList.toggle("armed", Boolean(t.stop.enabled));
+    }
+    for (const tab of [this.stepsTab, this.arcTab]) tab.disabled = !view.canSwitch && tab.getAttribute("aria-selected") !== "true";
     this.copyBtn.disabled = !view.canCopy;
     this.clearBtn.disabled = !view.canClear;
     setText(this.status, view.status || "");
@@ -330,7 +362,7 @@ export class CodePanel {
     const cursor = debug ? debug.cursor : 0;
     const showEnd = cursor >= n;
     const f = this.field;
-    const key = JSON.stringify([view.lines, view.kind, view.editable, f && [f.i, f.n], showEnd, this.flash]);
+    const key = JSON.stringify([view.lines, view.kind, view.editable, f && [f.i, f.n], showEnd, this.flash, view.rules]);
     if (key !== this._key) {
       this._key = key;
       this._build(view, showEnd);
@@ -416,6 +448,9 @@ export class CodePanel {
       this._redraw();
     });
     const nums = view.editable && !comment ? this.actions.numbers(i) || [] : [];
+    const rule = view.rules ? view.rules[i] : null;
+    const tokClass = rule && !rule.ok ? "num-tok locked" : rule && rule.moves ? "num-tok live" : "num-tok";
+    const tokTitle = rule && !rule.ok ? rule.error : rule && rule.moves ? "Change it and the robot moves by the difference" : "Click to change this number";
     let pos = 0;
     nums.forEach((num, n) => {
       if (num.start > pos) src.append(...highlight(line.slice(pos, num.start)));
@@ -426,10 +461,10 @@ export class CodePanel {
           h(
             "span",
             {
-              class: "num-tok",
+              class: tokClass,
               role: "button",
               "data-n": String(n),
-              title: "Click to change this number",
+              title: tokTitle,
               onclick: (e) => {
                 e.stopPropagation();
                 this.openNumber(i, n);

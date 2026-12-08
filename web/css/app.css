@@ -102,6 +102,10 @@
   --robot-nose: #0B1428;
   --robot-axle: #2F67A8;
   --readout-bg: rgba(11, 20, 40, 0.88);
+  --keycap: #F4F8FC;
+  --keycap-hover: #FFFFFF;
+  --keycap-edge: #8FA6C4;
+  --keycap-text: #0B1F3F;
   --dialog-bg: #13213D;
   --dialog-head: #060D1C;
   --backdrop: rgba(3, 8, 18, 0.72);
@@ -151,6 +155,10 @@
   --robot-nose: #FFFFFF;
   --robot-axle: #8FB8DC;
   --readout-bg: rgba(255, 255, 255, 0.92);
+  --keycap: #FFFFFF;
+  --keycap-hover: #EEF4FB;
+  --keycap-edge: #8FA6C4;
+  --keycap-text: #0B1F3F;
   --dialog-bg: #FFFFFF;
   --dialog-head: #1B2A4A;
   --backdrop: rgba(11, 20, 40, 0.55);
@@ -431,19 +439,39 @@ code, pre { font-family: var(--mono); }
 .section-label { font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .keys-hint { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .keys-hint kbd { margin-right: 2px; }
+/* The key hints: big white keycaps kids can read and learn, each one a button that does
+   what its key does. The row wraps to a second line rather than cut a hint off. */
 .key-hints {
   flex: none;
   margin: 0;
-  padding: 0 4px;
-  font-size: 13px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-height: 1.4em;
+  padding: 0 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  min-height: 34px;
 }
-.hint-item { margin-right: 14px; }
-.hint-item kbd { margin-right: 3px; font-size: 0.85em; }
+.hint-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hint-note { color: var(--muted); font-weight: 600; }
+.hint-btn { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.hint-btn:hover .keycap { background: var(--keycap-hover); }
+.hint-btn:active .keycap { transform: translateY(1px); border-bottom-width: 2px; }
+.hint-words { white-space: nowrap; }
+.keycap {
+  min-width: 30px;
+  padding: 3px 8px;
+  border: 1.5px solid var(--keycap-edge);
+  border-bottom-width: 3px;
+  border-radius: 7px;
+  background: var(--keycap);
+  color: var(--keycap-text);
+  font-size: 15px;
+  line-height: 1.2;
+  opacity: 1;
+}
 
 /* ---------------------------------------------------------------- buttons */
 
@@ -524,7 +552,9 @@ code, pre { font-family: var(--mono); }
 .step[data-level="4"] { --c: var(--step-4); }
 .step[aria-pressed="true"] { background: var(--c); border-color: var(--c); color: var(--white); box-shadow: none; }
 .step[data-level="0"][aria-pressed="true"], .step[data-level="3"][aria-pressed="true"] { color: var(--navy); }
-.step-text { font-size: 15px; font-weight: 800; }
+.step-text { font-size: 15px; font-weight: 800; display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.step-in { font-size: 11px; font-weight: 600; opacity: 0.8; }
+.step-in:empty { display: none; }
 .step-sub { font-size: 12px; font-weight: 600; opacity: 0.85; }
 .step-sub:empty { display: none; }
 .controls[data-keys="motor"] .step-text { font-size: 16px; }
@@ -589,6 +619,8 @@ code, pre { font-family: var(--mono); }
 .tool.quiet:not(:disabled) { background: transparent; border-color: var(--ed-border); color: var(--ed-muted); font-weight: 600; }
 .tool.quiet:hover:not(:disabled) { color: var(--ed-text); }
 .tool-stop.armed:not(:disabled) { background: var(--red); border-color: var(--red); color: var(--white); }
+.tool-finish.primary:not(:disabled) { background: var(--blue); border-color: var(--blue); color: var(--white); }
+.tool-finish.primary:hover:not(:disabled) { background: var(--ed-run-hover); border-color: var(--ed-run-hover); }
 .tool-copy { min-height: 34px; }
 /* Clear run: red, on the far side from Run; it asks first */
 .clear-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1.5px solid var(--ed-danger); border-radius: 8px; background: transparent; color: var(--ed-danger-text); font-weight: 700; font-size: 14px; white-space: nowrap; cursor: pointer; }
@@ -668,6 +700,10 @@ button.gutter:hover .bp-dot { background: var(--ed-break-hint); }
 /* a number a kid may change: a quiet token, then a small field in place */
 .num-tok { color: var(--ed-tok-num); font-weight: 700; text-decoration: underline dotted; text-decoration-thickness: 1.5px; text-underline-offset: 4px; cursor: pointer; border-radius: 3px; }
 .num-tok:hover { background: var(--ed-raised-hover); text-decoration-style: solid; }
+/* the line the robot has just done: change a number and the robot moves by the difference */
+.num-tok.live { text-decoration-style: solid; text-decoration-color: var(--ed-cursor); }
+/* lines it drove before that: locked while it is live (a click says why) */
+.num-tok.locked { color: var(--ed-muted); text-decoration: none; cursor: not-allowed; }
 .num-field {
   box-sizing: content-box; /* the width set in ch is the digits' room */
   height: 1.35em;
@@ -1033,8 +1069,8 @@ body.onboarding-open .app { visibility: hidden; }
   .tool { padding: 0 9px; }
 }
 @media (max-width: 1100px) {
-  .hint-item { margin-right: 10px; }
-  .key-hints { font-size: 12px; }
+  .key-hints { gap: 6px 10px; font-size: 14px; }
+  .keycap { font-size: 14px; padding: 2px 7px; min-width: 28px; }
   .top { padding: 4px 12px; }
   .banner { padding: 4px 12px; gap: 10px; }
   .banner-message { font-size: 14px; }
@@ -1078,7 +1114,6 @@ body.onboarding-open .app { visibility: hidden; }
   .grid-2 { grid-template-columns: 1fr; }
   .map-legend { max-width: 90%; }
   .map-legend { top: auto; bottom: 52px; }
-  .key-hints { white-space: normal; }
 }
 
 @media (prefers-reduced-motion: reduce) {

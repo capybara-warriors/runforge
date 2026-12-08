@@ -226,7 +226,8 @@ try {
   const codeShown = () => page.$$eval(".cl[data-line]:not(.end) .src", (els) => els.map((e) => e.textContent));
   const shownIs = (lines) => page.waitForFunction((want) => [...document.querySelectorAll(".cl[data-line]:not(.end) .src")].map((e) => e.textContent).join("\n") === want, lines.join("\n"), { timeout: 10000 });
   const readoutSays = (re) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector("#readout").textContent), re.source, { timeout: 10000 });
-  const AT_START = /^0 mm forward · 0 mm sideways · facing straight ahead$/;
+  // The readout and the scale bar are in inches by default in a US English browser.
+  const AT_START = /^0 in forward · 0 in sideways · facing straight ahead$/;
   // The banner and the code panel must name the same line.
   async function sameLineNumber() {
     await page.waitForFunction(() => {
@@ -245,23 +246,30 @@ try {
   assert.match(await page.textContent(".code-empty"), /Drive with the arrow keys/);
   assert.equal(await page.$(".dpad, .pad-btn, .chip, #attempts, [data-action=add-line], [data-action=clear-all]"), null, "no D-pad, no attempts, no + line");
   assert.match(await page.textContent("#key-hints"), /drive/);
-  assert.ok(await page.isDisabled("[data-action=stop]"), "Stop is off: nothing moves");
+  assert.ok(await page.isHidden("[data-action=stop]"), "no Stop: nothing can move under a run");
+  assert.ok(await page.isHidden("[data-action=finish]"), "no Finish: the robot is on the launch spot");
   ok("connected: paused at the start of an empty program, banner DRIVE, the end row waits for moves");
   await shot("06-connected-empty");
 
   // ------------------------------------------------------------ driving writes the code
+  assert.equal(await state("s.state.stepIndex"), 1, "25 mm · 10° to begin with");
+  assert.equal(await page.$$eval(".step:not([hidden])", (els) => els.length), 4, "four drive steps");
+  await page.keyboard.press("1"); // 10 mm · 5°
+  await page.waitForSelector("[data-step='0'][aria-pressed=true]");
   await page.keyboard.press("ArrowUp");
   await idle();
   assert.equal(await state("s.code('steps').length"), 1, "the first press drives at once and writes a line");
   await page.keyboard.press("ArrowUp");
   await idle();
-  await page.keyboard.press("]"); // 10 mm -> 25 mm · 5°
-  assert.equal(await state("s.state.stepIndex"), 2);
-  await page.waitForSelector("[data-step='2'][aria-pressed=true]");
+  await page.keyboard.press("]"); // 10 mm · 5° -> 25 mm · 10°
+  assert.equal(await state("s.state.stepIndex"), 1);
+  await page.waitForSelector("[data-step='1'][aria-pressed=true]");
+  await page.keyboard.press("["); // back to 10 mm · 5°
+  await page.waitForSelector("[data-step='0'][aria-pressed=true]");
   await page.keyboard.press("ArrowRight"); // turn 5°
   await idle();
-  await page.click("[data-step='3']"); // 50 mm · 15°
-  assert.equal(await state("s.state.stepIndex"), 3);
+  await page.click("[data-step='2']"); // 50 mm · 15°
+  assert.equal(await state("s.state.stepIndex"), 2);
   await page.keyboard.press("ArrowUp");
   await idle();
   await page.keyboard.press("ArrowLeft"); // turn -15°
@@ -272,12 +280,15 @@ try {
   assert.ok(await page.$(".cl .tok-method"), "the code is highlighted");
   assert.ok(await page.$(".cl .num-tok"), "its numbers are tokens to click");
   assert.ok(await page.isVisible(".cl.end.cursor"));
-  await readoutSays(/mm forward .* facing 10° left/);
+  await readoutSays(/^[\d.]+ in forward · [\d.]+ in (left|right) · facing 10° left$/);
+  assert.equal(await page.textContent(".map-scale span"), "4 in", "the map's scale bar is in inches too");
+  assert.match(await page.textContent("[data-step='0']"), /10 mm\s*≈ 0\.4 in/, "the step buttons say mm (what the code says), with inches beside");
   assert.notEqual(await page.getAttribute(".map-code", "points"), "0.0,-0.0", "the code's path is on the map");
-  assert.ok(await page.isDisabled("[data-action=stop]"), "Stop is off once the moves have landed");
-  assert.match(await page.getAttribute("[data-action=run]", "title"), /^Run it all again from the launch spot/);
-  assert.match(await page.textContent("[data-action=run]"), /Run again/, "at the end of the code, Run says Run again");
-  ok("the arrow keys drive and every move is written as code at once; [ ] and the step buttons change the step");
+  // plotting: the one button is Finish (Enter); no Step, no Stop, no Run
+  assert.deepEqual(await page.$$eval(".code-toolbar .tool:not([hidden])", (els) => els.map((e) => e.dataset.action)), ["finish"]);
+  assert.ok(await page.$("[data-action=finish].primary"), "Finish is the primary button");
+  assert.equal(await page.textContent("[data-action=finish] kbd"), "Enter");
+  ok("the arrow keys drive and every move is written as code at once; [ ] and the step buttons change the step; plotting shows only Finish");
   await shot("07-driving");
 
   await page.keyboard.press("u");
@@ -296,7 +307,23 @@ try {
   await shownIs(driven);
   ok("a note (#) goes into the code where the robot is");
 
-  // ------------------------------------------------------------ Run from the end: from the top
+  // ------------------------------------------------------------ Finish, carry back, Run
+  const writesBefore = await page.evaluate(() => window.__runforge.hub._writes?.length ?? null);
+  await page.keyboard.press("Enter"); // Finish
+  await atStart();
+  await bannerSays("CARRY BACK");
+  assert.equal(await page.textContent(".banner-message"), "Carry the robot back to the launch spot. Then press Enter to run it, or Space to go one line at a time.");
+  assert.equal(await state("s.stage()"), "released");
+  assert.equal(await page.evaluate(() => window.__runforge.hub.running), false, "the hub program ended: the motors let go");
+  assert.deepEqual(await page.$$eval(".code-toolbar .tool:not([hidden])", (els) => els.map((e) => e.dataset.action)), ["run", "step"]);
+  assert.ok(await page.$("[data-action=run].primary"));
+  assert.ok(await page.isVisible(".cl[data-line='0'].cursor"), "the cursor is on line 1");
+  await page.waitForTimeout(300);
+  assert.equal(await state("s.stage()"), "released", "nothing moves until Run or Step");
+  void writesBefore;
+  ok("Enter at the end is Finish: the robot lets go, CARRY BACK, cursor on line 1, Run and Step only");
+  await shot("08a-released");
+
   // Slow the pretend robot down for this run, so the screenshots catch it driving.
   await page.evaluate(() => (window.__runforge.hub._scale = 10));
   await page.keyboard.press("Enter");
@@ -304,7 +331,7 @@ try {
   await bannerSays("DRIVING");
   assert.ok(await page.isEnabled("[data-action=stop]"));
   assert.ok(await page.$("[data-action=stop].armed"), "Stop is live while the robot moves");
-  assert.match(await page.textContent("#key-hints"), /stop the robot now/);
+  assert.match(await page.textContent("#key-hints"), /stop/);
   await shot("08-test-run");
   await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
   await until("s.state.callout === 'DONE' && s.state.debug && s.state.debug.status === 'finished'", 60000);
@@ -312,19 +339,17 @@ try {
   assert.equal(await page.textContent(".banner-word"), "DONE");
   assert.ok(await page.isVisible(".cl.end.cursor"), "an end row where new moves will go");
   assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 4);
-  ok("Enter at the end runs from the top to DONE, every line is ticked, the end row shows");
+  ok("Enter after Finish runs from the top to DONE, every line is ticked, the end row shows");
   await shot("09-run-done");
 
-  // the end: one main button, Run again (from the launch spot); Step quiet; Back to start not lit
-  await page.waitForSelector("[data-action=run]:has-text('Run again')");
-  const lit = await page.$$eval(".code-panel .tool.primary:not(:disabled)", (els) => els.map((e) => e.dataset.action));
-  assert.deepEqual(lit, ["run"], "exactly one primary button at the end: Run");
-  assert.match(await page.textContent("[data-action=run]"), /Run again[\s\S]*from the launch spot/);
-  assert.ok(await page.isHidden("[data-action=restart]"), "Back to start is not on screen at the end");
-  assert.ok(await page.$("[data-action=step].quiet:not(:disabled)"), "Step is still there, but quiet");
-  assert.match(await page.textContent(".banner-message"), /launch spot/, "the banner says to put the robot back first");
+  // the end of a run: the robot is live (the arrows add on); Finish is the one button, never an instant re-run
+  const lit = await page.$$eval(".code-panel .tool.primary:not(:disabled):not([hidden])", (els) => els.map((e) => e.dataset.action));
+  assert.deepEqual(lit, ["finish"], "exactly one primary button at the end: Finish");
+  assert.ok(await page.isHidden("[data-action=run]"), "no Run at the end");
+  assert.ok(await page.isHidden("[data-action=step]"), "no Step at the end");
+  assert.match(await page.textContent(".banner-message"), /Press Enter to Finish/);
   assert.match(await page.textContent(".cl.end"), /added here/, "the end row says the arrow keys add moves there");
-  ok("at the end: Run again (from the launch spot) is the one primary button, Step is quiet, Back to start is not lit");
+  ok("at the end of a run: Finish (Enter) is the one button; no Run, no Step");
 
   // ------------------------------------------------------------ copy
   // What the Copy button puts on the clipboard (plain http: the textarea way).
@@ -476,17 +501,16 @@ try {
   await closeDialog();
   ok("the copy outputs have speaker.play_notes( with the box ticked (and say how to leave it out), and not without");
 
-  // ------------------------------------------------------------ Back to start resets the map
-  await page.keyboard.press("r");
+  // ------------------------------------------------------------ Finish resets the map
+  await page.keyboard.press("Enter"); // at the end: Finish
   await atStart();
-  await page.waitForSelector("[data-action=restart]:disabled", { state: "attached" });
-  assert.ok(await page.isHidden("[data-action=restart]"), "Back to start is only on screen part-way through a run");
+  assert.ok(await page.isHidden("[data-action=finish]"), "Finish is gone once the robot has let go");
   await readoutSays(AT_START);
   assert.equal(await page.$$eval(".cl.ran", (els) => els.length), 0, "no line is ticked");
   assert.ok(await page.isVisible(".cl[data-line='0'].cursor"), "the cursor is on line 1");
   assert.match(await page.textContent(".banner-message"), /launch spot/);
-  assert.match(await page.textContent("#key-hints"), /n clear run/, "the key hints say n is Clear run");
-  ok("Back to start (r): the map robot is on START facing ahead, no ticks, cursor on line 1, the banner says where the robot goes");
+  assert.match(await page.textContent("#key-hints"), /n\s*clear/, "the key hints say n is Clear run");
+  ok("Finish (Enter at the end): the map robot is on START facing ahead, no ticks, cursor on line 1, the banner says where the robot goes");
   await shot("13-back-to-start");
 
   // ------------------------------------------------------------ Step
@@ -495,7 +519,7 @@ try {
   await bannerSays("PAUSED");
   await page.waitForSelector(".cl[data-line='1'].cursor");
   assert.ok(await page.isVisible(".cl[data-line='0'].ran"));
-  await readoutSays(/^20 mm forward/);
+  await readoutSays(/^0\.8 in forward/);
   assert.match(await page.textContent("[data-action=run]"), /Continue/);
   ok("Step (Space): line 1 runs, the cursor is on line 2, the map robot is 20 mm forward, Run says Continue");
   await page.keyboard.press(" ");
@@ -505,7 +529,7 @@ try {
   ok("Step again: the cursor moves one line, the robot turns on the map");
 
   // a nudge at a pause: the banner and the panel name the same line
-  await page.keyboard.press("2"); // 10 mm
+  await page.keyboard.press("1"); // 10 mm
   await page.keyboard.press("ArrowUp");
   await idle();
   await codeIs(["robot.straight(20)", "robot.turn(5, absolute=True)", "robot.straight(10)", "robot.straight(50)", "# at the bridge"]);
@@ -517,9 +541,15 @@ try {
   await codeIs(driven);
   assert.equal(await sameLineNumber(), 3);
 
-  // a mouse click must not leave the focus on a button: Enter after clicking Step runs
-  await page.keyboard.press("r");
+  // Finish from a pause part-way (f, or the Finish button): give up the run
+  assert.deepEqual(await page.$$eval(".code-toolbar .tool:not([hidden])", (els) => els.map((e) => e.dataset.action)), ["run", "step", "finish"]);
+  assert.equal(await page.textContent("[data-action=finish] kbd"), "f");
+  assert.ok(await page.$("[data-action=run].primary"), "Continue is the primary button at a pause");
+  await page.keyboard.press("f");
   await atStart();
+  ok("paused part-way: Continue (Enter), Step (Space) and Finish (f); f gives up the run");
+
+  // a mouse click must not leave the focus on a button: Enter after clicking Step runs
   await page.click("[data-action=step]");
   assert.ok(await page.evaluate(() => document.activeElement === document.body), "the Step button didn't keep the focus");
   await pausedAt(1);
@@ -528,7 +558,7 @@ try {
   ok("click Step with the mouse, then Enter: Enter runs on (the click left no focus on the button)");
 
   // ------------------------------------------------------------ a breakpoint
-  await page.keyboard.press("r");
+  await page.keyboard.press("Enter"); // Finish
   await atStart();
   await page.click(".cl[data-line='1'] .gutter");
   assert.ok(await page.evaluate(() => !document.activeElement.closest(".gutter")), "the clicked line number doesn't keep the focus");
@@ -561,7 +591,7 @@ try {
   ok("Continue (Enter) runs the rest to DONE");
 
   // ------------------------------------------------------------ changing numbers
-  await page.keyboard.press("r");
+  await page.keyboard.press("Enter"); // Finish
   await atStart();
   await page.click(".cl[data-line='1'] .gutter"); // breakpoint off again
   assert.deepEqual(await state("s.breaks('steps')"), []);
@@ -634,7 +664,7 @@ try {
   await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
   assert.match(await page.textContent(".banner-message"), /launch spot/);
   await readoutSays(AT_START);
-  assert.ok(await page.isDisabled("[data-action=stop]"));
+  assert.ok(await page.isHidden("[data-action=stop]"), "Stop is only on screen while a run can move the robot");
   ok("Stop (x) mid-run: STOPPED, the banner says to put the robot back on the launch spot, the map robot is on START");
   await shot("23-stopped");
 
@@ -807,12 +837,12 @@ try {
   await page.click("[data-action=connect]");
   await pausedAt(0);
   assert.ok(await page.isVisible("[data-action=mark-spot]"), "Mark a spot shows in Steps with arcs on");
-  assert.match(await page.textContent("#key-hints"), /mark a spot/);
+  assert.match(await page.textContent("#key-hints"), /p\s*spot/);
 
   // zoom: small moves leave it alone; a move near the edge zooms out once, in a big jump
   const scale = () => page.evaluate(() => window.__runforge.map.scale());
   const flashes = () => page.evaluate(() => window.__runforge.flashes());
-  await page.keyboard.press("2"); // 10 mm
+  await page.keyboard.press("1"); // 10 mm
   const scale0 = await scale();
   let flashCount = await flashes();
   await page.keyboard.press("ArrowUp");
@@ -828,7 +858,7 @@ try {
   await idle();
   assert.equal(await scale(), scale0, "small moves don't change the zoom");
   ok("an arrow key flashes the line it adds, and the line and number it changes; small moves keep the zoom");
-  await page.keyboard.press("5"); // 100 mm · 30°
+  await page.keyboard.press("4"); // 100 mm · 30°
   const scales = [];
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press("ArrowUp");
@@ -854,7 +884,7 @@ try {
 
   // ran, not flashed
   flashCount = await flashes();
-  await page.keyboard.press("r");
+  await page.keyboard.press("Enter"); // Finish
   await atStart();
   await page.keyboard.press("Enter");
   await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
@@ -863,7 +893,7 @@ try {
   ok("lines that merely ran don't flash");
 
   // the arcs view: what it is, and the warning with no spots marked
-  await page.keyboard.press("r");
+  await page.keyboard.press("Enter"); // Finish
   await atStart();
   await page.keyboard.press("a");
   await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
@@ -914,7 +944,7 @@ try {
   // at the end, an arrow key switches back to the Steps and drives
   await page.keyboard.press("Enter");
   await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
-  await page.keyboard.press("2");
+  await page.keyboard.press("1");
   await page.keyboard.press("ArrowUp");
   await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
   await page.waitForFunction(() => /Switched to Steps to drive/.test(document.querySelector("#toast")?.textContent || ""));
@@ -928,7 +958,7 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForSelector("dialog[open]", { state: "detached" });
   await until("s.code('steps').some((l) => l.startsWith('# spot 1'))");
-  await page.keyboard.press("r");
+  await page.keyboard.press("Enter"); // Finish
   await atStart();
   await page.keyboard.press("a");
   await page.waitForSelector("[data-value=arc-note]:not([hidden])");
@@ -937,6 +967,111 @@ try {
   ok("with a spot marked (p) the arcs view has no warning");
   await page.keyboard.press("s");
   await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
+
+  // ------------------------------------------------------------ round 7: editing while live, Run as, the key hints
+  await page.evaluate(() => {
+    const hub = window.__runforge.hub;
+    hub.__sent = [];
+    const write = hub.writeLine.bind(hub);
+    hub.writeLine = (text) => (hub.__sent.push(text), write(text));
+  });
+  const sent = () => page.evaluate(() => window.__runforge.hub.__sent.filter((w) => !/^[SX]/.test(w)));
+  await page.keyboard.press("Enter"); // Run (released)
+  await until("s.stage() === 'plotting' && !s.state.jog.busy", 60000);
+  const live = await state("s.code('steps', { robot: 'robot', C: 'right_arm', D: 'left_arm', gears: 'set_gears' })");
+  const lastDone = live.map((l, i) => (/^robot\.straight\(/.test(l) ? i : -1)).filter((i) => i >= 0).at(-1);
+  // a line it drove before the last one: locked, and a click says why
+  await page.click(".cl[data-line='0'] .num-tok");
+  await page.waitForFunction(() => /Press Finish/.test(document.querySelector(".cl[data-line='0'] .line-error")?.textContent || ""));
+  assert.ok(!(await page.$(".num-field")), "no field opens on a locked line");
+  assert.ok(await page.$(".cl[data-line='0'] .num-tok.locked"));
+  // the line just done: change it and the robot moves by the difference
+  assert.ok(await page.$(`.cl[data-line='${lastDone}'] .num-tok.live`), "the line just done is marked live");
+  await page.evaluate(() => (window.__runforge.hub.__sent.length = 0));
+  await page.click(`.cl[data-line='${lastDone}'] .num-tok`);
+  await page.waitForSelector(".num-field");
+  const was = Number(await page.inputValue(".num-field"));
+  await page.keyboard.press("Control+A");
+  await page.keyboard.type(String(was + 30));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.__runforge.hub.__sent.some((w) => w === "F 30"), null, { timeout: 10000 });
+  await idle();
+  assert.deepEqual(await sent(), ["F 30"], "the robot drove the 30 mm difference, nothing else");
+  ok(`while live: earlier lines are locked (a click says Press Finish), the line just done moves the robot by the difference (straight(${was}) -> straight(${was + 30}) sent F 30)`);
+  await shot("30-live-edit");
+
+  // Run as from the end of a run, with the pretend hub at real-robot speed
+  await page.evaluate(() => (window.__runforge.hub._scale = 1));
+  await page.click(".code-tabs [data-kind=arc]");
+  await until("s.state.debug === null && s.state.phase === 'ready' && s.state.kind === 'arc'", 20000);
+  assert.match(await page.textContent(".banner-message"), /^Now running as smooth arcs\. Carry the robot back to the launch spot/);
+  await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
+  await page.click(".code-tabs [data-kind=steps]");
+  await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
+  ok("Run as at the end of a run (real-robot timing): it finishes first, switches, and says to carry the robot back");
+
+  // released: everything can change, nothing moves
+  await page.evaluate(() => (window.__runforge.hub.__sent.length = 0));
+  assert.equal(await page.$$eval(".num-tok.locked", (els) => els.length), 0, "nothing is locked once the robot has let go");
+  await page.click(".cl[data-line='0'] .num-tok");
+  await page.waitForSelector(".num-field");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".num-field", { state: "detached" });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await sent(), [], "nothing moves when the robot has let go");
+  ok("released: any number can change, and nothing moves");
+
+  // the key hints: never cut off at either width, big keycaps, each one a button
+  for (const [stage, prep] of [
+    ["released", async () => {}],
+    ["paused", async () => {
+      await page.keyboard.press("ArrowUp"); // gets the robot ready on the launch spot
+      await until("s.stage() === 'start'", 20000);
+      await page.keyboard.press("ArrowUp"); // drives: a new first line, the robot away from the start
+      await idle();
+    }],
+  ]) {
+    await prep();
+    await until(`s.stage() === '${stage}'`);
+    for (const [w, h] of SIZES) {
+      await page.setViewportSize({ width: w, height: h });
+      await page.waitForTimeout(150);
+      const fit = await page.evaluate(() => {
+        const row = document.querySelector("#key-hints");
+        const box = row.getBoundingClientRect();
+        const items = [...row.querySelectorAll(".hint-item")];
+        return {
+          rowFits: row.scrollWidth <= row.clientWidth + 1,
+          inside: items.every((el) => { const r = el.getBoundingClientRect(); return r.right <= box.right + 1 && r.left >= box.left - 1; }),
+          capHeight: document.querySelector("#key-hints .keycap").getBoundingClientRect().height,
+          buttons: items.every((el) => el.matches("button") || el.querySelector("button")),
+        };
+      });
+      assert.ok(fit.rowFits && fit.inside, `${stage} at ${w}x${h}: no hint is cut off`);
+      assert.ok(fit.capHeight >= 24, `${stage} at ${w}x${h}: the keycaps are big (${fit.capHeight}px)`);
+      assert.ok(fit.buttons, "every hint is a button");
+    }
+    await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
+  }
+  await shot("31-key-hints");
+  // clicking a hint does what its key does: f (Finish), then Enter (Run), then Enter (Finish)
+  await page.click("#key-hints [data-key=f]");
+  await atStart();
+  await page.keyboard.press("Delete"); // (nothing selected: Delete does nothing)
+  await page.click("#key-hints [data-key=Enter]"); // Run
+  await until("s.stage() === 'plotting'", 60000);
+  await page.click("#key-hints [data-key=Enter]"); // Finish
+  await atStart();
+  // and the arrow keycaps drive
+  await page.click("#key-hints [data-key=Up]");
+  await until("s.state.debug && s.state.phase === 'paused'", 20000);
+  ok("the key hints fit on screen at 1366 and 1024 (wrapping, not cut), the keycaps are big, and each is a button that does its key's job");
+  await page.keyboard.press("Enter"); // the robot was on the launch spot: Run
+  await until("s.stage() === 'plotting'", 60000);
+  await page.keyboard.press("Enter"); // Finish
+  await atStart();
+
   const before = { setup: await saved(), program: await savedProgram() };
 
   // ------------------------------------------------------------ ?demo

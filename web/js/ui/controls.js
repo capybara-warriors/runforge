@@ -1,9 +1,11 @@
 // The driving strip under the map: the step size (the one control kids really use, so it
 // stays big enough to read), the drive keys / motor keys switch and, in motor keys, the
-// two attachment motors with their gears. Driving itself is the keyboard; one quiet line
-// of key hints says which keys work right now.
+// two attachment motors with their gears. Driving itself is the keyboard; under the strip
+// the key hints say which keys work right now, as big keycaps a kid can read and learn,
+// and each one is a button that does what its key does.
 
 import { MOTOR_STEPS, STEPS } from "../core/session.js";
+import { fmtLength } from "../core/units.js";
 import { openDialog } from "./dialogs.js";
 import { h, icon, setText, show } from "./dom.js";
 import { attachmentForm, gearsText } from "./gears.js";
@@ -27,8 +29,14 @@ export class Controls {
 
     this.stepLabel = h("span", { class: "section-label" }, "Step");
     this.steps = h("div", { class: "segmented steps", role: "group", "aria-label": "Step size" });
+    // as many buttons as the longer list (the motor steps); the drive keys use four
     this.stepButtons = [0, 1, 2, 3, 4].map((i) =>
-      h("button", { type: "button", class: "seg step", "data-step": i, "data-level": i, onclick: () => a.setStep(i), title: `Step ${i + 1} (key ${i + 1}, or [ ])` }, h("span", { class: "step-text" }), h("span", { class: "step-sub" })),
+      h(
+        "button",
+        { type: "button", class: "seg step", "data-step": i, "data-level": i, onclick: () => a.setStep(i), title: `Step ${i + 1} (key ${i + 1}, or [ ])` },
+        h("span", { class: "step-text" }, h("span", { class: "step-mm" }), h("span", { class: "step-in" })),
+        h("span", { class: "step-sub" }),
+      ),
     );
     this.steps.append(...this.stepButtons);
 
@@ -76,7 +84,7 @@ export class Controls {
     form.focusName();
   }
 
-  // view: { hints: [[keys, words], ...] }
+  // view: { hints: [{ keys: [[cap, action, name]], words }], units: "in" | "mm" }
   render(state, config, view) {
     this._state = state;
     const hasArms = Boolean(config.attachments?.left || config.attachments?.right);
@@ -88,8 +96,14 @@ export class Controls {
     // The same five buttons show mm · degrees, or motor degrees.
     const stepIndex = motor ? state.motorStepIndex : state.stepIndex;
     setText(this.stepLabel, motor ? "Motor step" : "Step");
+    // The steps stay in mm, because that is what the code says; in inches the inch
+    // equivalent is beside it, small.
+    const inches = view.units === "in" && !motor;
     this.stepButtons.forEach((b, i) => {
-      setText(b.firstChild, motor ? `${MOTOR_STEPS[i]}°` : `${STEPS[i][0]} mm`);
+      show(b, motor ? i < MOTOR_STEPS.length : i < STEPS.length); // four drive steps, five motor steps
+      if (!motor && i >= STEPS.length) return;
+      setText(b.querySelector(".step-mm"), motor ? `${MOTOR_STEPS[i]}°` : `${STEPS[i][0]} mm`);
+      setText(b.querySelector(".step-in"), inches ? `≈ ${fmtLength(STEPS[i][0], "in")}` : "");
       setText(b.lastChild, motor ? "" : `${STEPS[i][1]}°`);
       b.setAttribute("aria-label", motor ? `${MOTOR_STEPS[i]} degrees` : `${STEPS[i][0]} mm · ${STEPS[i][1]} degrees`);
       b.setAttribute("aria-pressed", String(i === stepIndex));
@@ -118,13 +132,31 @@ export class Controls {
       }
     }
 
-    // One quiet line: the keys that work right now.
-    const key = JSON.stringify(view.hints);
+    // The keys that work right now. A hint with one key is one button (the keycap and
+    // its words); with two or more (the arrows) each keycap is its own button.
+    this._hints = view.hints;
+    const key = JSON.stringify(view.hints.map((hint) => [hint.keys.map((k) => k[0]), hint.words]));
     if (this.hints.dataset.key !== key) {
       this.hints.dataset.key = key;
-      this.hints.replaceChildren(
-        ...view.hints.map(([keys, words]) => h("span", { class: "hint-item" }, ...[].concat(keys).map((k) => h("kbd", {}, k)), " ", words)),
-      );
+      this.hints.replaceChildren(...view.hints.map((hint, n) => this._hint(hint, n)));
     }
+  }
+
+  _hint(hint, n) {
+    // The click looks the action up when it happens: the hints are redrawn only when
+    // their words change, and the actions behind them may be newer.
+    const act = (k) => () => this._hints?.[n]?.keys?.[k]?.[1]?.();
+    const cap = ([text]) => h("kbd", { class: "keycap" }, text);
+    if (!hint.keys.length) return h("span", { class: "hint-item hint-note" }, hint.words);
+    if (hint.keys.length === 1) {
+      const [text, , name] = hint.keys[0];
+      return h("button", { type: "button", class: "hint-item hint-btn", "data-key": name, title: `${hint.words} (${name})`, onclick: act(0) }, cap(hint.keys[0]), h("span", { class: "hint-words" }, hint.words));
+    }
+    return h(
+      "span",
+      { class: "hint-item" },
+      ...hint.keys.map((k, i) => h("button", { type: "button", class: "hint-btn hint-key", "data-key": k[2], title: `${hint.words} (${k[2]})`, "aria-label": `${k[2]}: ${hint.words}`, onclick: act(i) }, cap(k))),
+      h("span", { class: "hint-words" }, hint.words),
+    );
   }
 }

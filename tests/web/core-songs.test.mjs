@@ -111,6 +111,7 @@ async function open({ song } = {}) {
   storage.setItem(PROGRAM_KEY, JSON.stringify({ lines: LINES }));
   if (song) storage.setItem(SONG_KEY, JSON.stringify(song));
   const session = new Session({ config: defaults(), storage });
+  session.setStep(0); // 10 mm a press
   const hub = new FakeHub({ delayScale: 0 });
   const writes = [];
   const sources = [];

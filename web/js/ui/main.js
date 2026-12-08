@@ -12,6 +12,7 @@ import "./theme.js"; // first: the page gets its colours before anything draws
 import { INTERNAL_NAMES, simulate } from "../core/codegen.js";
 import * as configStore from "../core/config.js";
 import { lineMotion } from "../core/lines.js";
+import { unitsOf } from "../core/units.js";
 import { RUN_SPEED, STEPS, Session } from "../core/session.js";
 import { WebBluetoothHub } from "../hub/ble.js";
 import { HubError } from "../hub/errors.js";
@@ -215,7 +216,7 @@ function useHubMessage() {
 // How far Up / Down moves a number in the number field: the step size for distances and
 // turns, round steps for the rest. It changes the field, not the robot.
 function nudgeSize(unit) {
-  const [mm, deg] = STEPS[session.state.stepIndex] || STEPS[1];
+  const [mm, deg] = STEPS[session.state.stepIndex] || STEPS[0];
   return { mm, deg, speed: 10, ms: 100 }[unit] || 1;
 }
 
@@ -248,8 +249,14 @@ const actions = {
     const name = await ask({ title: `Must-hit spot ${number}`, label: "Name it (or just press Enter)", placeholder: "the lever", okLabel: "Mark it" });
     if (name !== null) session.mark(name);
   },
-  // Enter and the Run button: always Run (from the launch spot, or on from a pause).
-  main: () => actions.go(),
+  // Enter: one rule. Live and away from the launch spot it means Finish (or Continue,
+  // paused part-way); released, or live on the launch spot, it means Run.
+  main() {
+    const primary = session.primary();
+    if (primary === "finish") return actions.finish();
+    if (primary === "run" || primary === "continue") return actions.go();
+    return undefined;
+  },
   async go() {
     if (!canGo()) return;
     await session.go();
@@ -260,8 +267,15 @@ const actions = {
     await session.step();
     render();
   },
-  stop: () => session.stop(),
-  restart: () => session.state.debug && session.restart(),
+  // x: only while a run can move the robot (the Stop button is on screen then).
+  stop: () => (["running", "sending"].includes(session.stage()) ? session.stop() : undefined),
+  // Finish (Enter at the end, f at a pause): the robot lets go, to be carried back.
+  async finish() {
+    if (!canFinish()) return;
+    codePanel.clearSelection();
+    await session.finish();
+    render();
+  },
   // Clear run (n): empty the code, after asking. Not while the robot is moving.
   async clearRun() {
     if (!session.code("steps").length) return;
@@ -308,6 +322,7 @@ const actions = {
   // the code panel's lines
   toggleBreak: (i) => (session.toggleBreak(i, kindNow()), render()),
   numbers: (i) => session.numbers(i),
+  canChange: (i, what) => session.canChange(i, what),
   setNumber(i, n, text) {
     ui.lastKey = "edit";
     return session.setNumber(i, n, text);
@@ -320,17 +335,23 @@ const actions = {
   changed: () => render(),
 };
 
-// Run and Step: with the hub connected, nothing moving, and some code to run.
+// Run (or Continue) and Step: released, on the launch spot or paused part-way, with
+// some code to run. Never at the end of the code: that is Finish.
 function canGo() {
-  const s = session.state;
-  if (!gate.connected || lineMoving() || !session.code(kindNow()).length) return false;
-  return s.phase === "ready" || s.phase === "paused";
+  const stage = session.stage();
+  if (!gate.connected || !session.code(kindNow()).length) return false;
+  return stage === "released" || stage === "start" || stage === "paused";
 }
 
 // Step also works while a line is moving: it means "pause after this line".
 function canStep() {
-  const d = session.state.debug;
-  return canGo() || (gate.connected && Boolean(d && d.status === "running"));
+  return canGo() || session.stage() === "running";
+}
+
+// Finish: live and away from the launch spot, with nothing moving under a run.
+function canFinish() {
+  const stage = session.stage();
+  return stage === "paused" || stage === "plotting";
 }
 
 // ---------------------------------------------------------------- setup and settings
@@ -470,59 +491,91 @@ function robotPose(sim, d) {
   return sim.lineEnds[Math.min(i, sim.lineEnds.length - 1)];
 }
 
-// The cursor is past the last line: the run is over (or the arrow keys add at the end).
-const atEnd = (d, count) => Boolean(d) && count > 0 && d.cursor >= count;
-
-// The Run button: what it does to the robot right now. At the end it is the one main
-// button: "Run again", from the launch spot (it goes back to the start by itself).
-function runInfo(d, count) {
-  if (d && d.status === "paused" && d.cursor > 0 && d.cursor < count) {
-    return { label: "Continue", title: `Carry on from line ${d.cursor + 1}`, hint: "continue" };
+// The toolbar for the stage the session is in (see session.stage()): only the buttons
+// that can act now are on screen, and Enter is the primary one.
+function toolsFor(stage, count, connected) {
+  const code = count > 0;
+  const run = (label, title) => ({ label, title, enabled: canGo(), primary: true });
+  switch (stage) {
+    case "released":
+    case "start":
+      return { run: run("Run", "Run from the launch spot"), step: { enabled: canStep() } };
+    case "paused":
+      return { run: run("Continue", `Carry on from line ${(session.state.debug?.cursor ?? 0) + 1}`), step: { enabled: canStep() }, finish: { enabled: true, primary: false } };
+    case "plotting":
+      return { finish: { enabled: true, primary: true } };
+    case "sending":
+      return { stop: { enabled: true } };
+    case "running":
+      return { step: { enabled: true, title: "Pause after this line" }, stop: { enabled: true } };
+    case "ending":
+      return { run: { label: "Run", title: "Run from the launch spot", enabled: false } };
+    default:
+      return { run: { label: "Run", title: connected ? "Run from the launch spot" : "Connect the hub to run", enabled: false }, step: { enabled: false } };
   }
-  if (atEnd(d, count)) return { label: "Run again", sub: "from the launch spot", title: "Run it all again from the launch spot (put the robot back there first)", hint: "run again from the launch spot" };
-  return { label: "Run", title: "Run from the launch spot", hint: "run from the launch spot" };
 }
 
-// The quiet line of key hints: what the keys do right now.
-function keyHints(state, motorKeys, count, run) {
+// The key hints: what the keys do right now, short, each a button that does what its
+// key does. [{ keys: [[cap, action, name]], words }]
+const key = (cap, action, name = cap) => [cap, action, name];
+function keyHints(stage, motorKeys, count) {
   const arcs = session.config.arcs;
-  const phase = state.phase;
-  let drive = motorKeys ? [["← →", "pick a motor"], ["↑ ↓", "move it"]] : [["↑ ↓", "drive"], ["← →", "turn"]];
-  if (kindNow() === "arc") {
-    // The arrow keys change the Steps: at the start or the end they switch back to them.
-    const d = state.debug;
-    const middle = d && d.cursor > 0 && d.cursor < count;
-    drive = middle ? [] : [["↑ ↓ ← →", "drive (back to Steps)"]];
+  const code = count > 0;
+  const go = (dir) => () => actions.move(dir);
+  let arrows = motorKeys
+    ? [{ keys: [key("←", go("left"), "Left"), key("→", go("right"), "Right")], words: "pick a motor" }, { keys: [key("↑", go("forward"), "Up"), key("↓", go("back"), "Down")], words: "turn it" }]
+    : [{ keys: [key("↑", go("forward"), "Up"), key("↓", go("back"), "Down")], words: stage === "paused" ? "nudge" : "drive" }, { keys: [key("←", go("left"), "Left"), key("→", go("right"), "Right")], words: "turn" }];
+  if (kindNow() === "arc" && stage === "paused") arrows = []; // the middle of an arcs run: the arrows change the Steps
+  const one = (cap, action, words, name) => ({ keys: [key(cap, action, name)], words });
+  const enter = (words) => one("Enter", () => actions.main(), words);
+  const space = (words) => one("Space", () => actions.step(), words);
+  const extras = [
+    one("u", () => actions.undo(), "undo"),
+    one("#", () => actions.note(), "note"),
+    arcs && kindNow() === "steps" && !motorKeys && one("p", () => actions.mark(), "spot"),
+    hasArms() && one("m", () => actions.toggleKeys(), motorKeys ? "drive keys" : "motor keys"),
+  ];
+  const runAs = arcs && { keys: [key("s", () => actions.setTab("steps")), key("a", () => actions.setTab("arc"))], words: "run as" };
+  let hints;
+  switch (stage) {
+    case "released":
+      hints = [code && enter("run"), code && space("one line"), ...arrows, code && one("c", () => actions.copy(), "copy"), code && one("n", () => actions.clearRun(), "clear"), runAs];
+      break;
+    case "start":
+      hints = [code && enter("run"), code && space("one line"), ...arrows, ...extras, runAs];
+      break;
+    case "paused":
+      hints = [enter("continue"), space("one line"), one("f", () => actions.finish(), "finish"), ...arrows, ...extras, runAs];
+      break;
+    case "plotting":
+      hints = [enter("finish"), ...arrows, ...extras, runAs];
+      break;
+    case "running":
+      hints = [one("x", () => actions.stop(), "stop"), space("pause")];
+      break;
+    case "sending":
+      hints = [one("x", () => actions.stop(), "stop")];
+      break;
+    case "ending":
+      hints = [];
+      break;
+    default:
+      return [{ keys: [], words: "Connect the hub to drive." }];
   }
-  if (phase === "driving") return [["x", "stop the robot now"], ["Space", "pause after this line"]];
-  if (["uploading", "calibrating"].includes(phase)) return [["x", "stop the robot now"]];
-  if (phase === "paused") {
-    return [
-      ...drive,
-      count && ["Enter", run.hint],
-      count && ["Space", "one line"],
-      count && state.debug && state.debug.cursor > 0 && state.debug.cursor < count && ["r", "back to start"], // only part-way through
-      ["u", "undo"],
-      ["#", "note"],
-      arcs && !motorKeys && ["p", "mark a spot"],
-      hasArms() && ["m", motorKeys ? "drive keys" : "motor keys"],
-    ].filter(Boolean);
-  }
-  if (phase === "ready") {
-    return [["↑ ↓ ← →", "drive"], count && ["Enter", "run from the launch spot"], count && ["Space", "one line"], count && ["n", "clear run"], count && ["c", "copy"], arcs && ["s a", "run as"]].filter(Boolean);
-  }
-  return [[[], "Connect the hub to drive."]];
+  return hints.filter(Boolean);
 }
 
 // The line under the toolbar. The line number comes from the debugger, now, and only here.
-function statusText(d, count) {
+function statusText(stage, d, count) {
   if (!gate.connected) return count ? "Connect the hub to run this code." : "";
-  if (!d) return count ? "Enter runs it from the launch spot. Space runs one line. Click a line number to stop there." : "";
+  if (stage === "released") return count ? "The robot is let go. Any number can change. Click a line number to stop there." : "";
+  if (!d) return "";
   if (d.status === "starting") return "Sending the code. Put the robot on the launch spot.";
   if (d.status === "running") return `Line ${(d.current ?? d.cursor) + 1} is moving.`;
-  if (d.cursor >= count) return count ? "The end. The arrow keys add moves at the end." : "";
+  if (stage === "plotting") return "The end. The arrow keys add moves. Change the last line and the robot moves too.";
+  if (stage === "start") return count ? "On the launch spot. Lines can change; click a line number to stop there." : "";
   const line = d.cursor + 1;
-  return d.jogged ? `Paused before line ${line}. Your moves are in the code.` : `Paused before line ${line}. The arrow keys add moves here.`;
+  return d.jogged ? `Paused before line ${line}. Your moves are in the code.` : `Paused before line ${line}. Change the line just done and the robot moves too.`;
 }
 
 function render() {
@@ -562,17 +615,16 @@ function render() {
     pins: pinsOf(steps, stepsSim),
     fitKey: steps.length ? `code-${ui.fitEpoch}` : "empty",
     legend: [{ kind: "code", text: "the code" }, cfg.arcs && { kind: "arc", text: "smooth arcs" }].filter(Boolean),
+    units: unitsOf(cfg),
   });
-  if (!driving) setText(readout, poseText(pose));
+  if (!driving) setText(readout, poseText(pose, unitsOf(cfg)));
 
-  const run = runInfo(d, lines.length);
-  controls.render(state, cfg, { hints: keyHints(state, motorKeys, lines.length, run) });
+  const stage = session.stage();
+  controls.render(state, cfg, { hints: keyHints(stage, motorKeys, lines.length), units: unitsOf(cfg) });
 
   const flash = kind === "steps" ? jogFlash(d) : null;
   ui.prevSteps = session.code("steps");
 
-  const stoppable = session.canStop();
-  const end = atEnd(d, lines.length);
   codePanel.render({
     lines,
     kind,
@@ -581,17 +633,13 @@ function render() {
     breaks: session.breaks(kind),
     editable: kind === "steps",
     moving: lineMoving(),
-    status: statusText(d, lines.length),
+    status: statusText(stage, d, lines.length),
     empty: connected ? "Drive with the arrow keys. Every move is written here as code." : "Connect the hub, then drive with the arrow keys. Every move is written here as code.",
-    run: { ...run, enabled: canGo() },
-    atEnd: end,
-    canStep: canStep(),
-    canStop: stoppable,
-    // Back to start is for leaving a run part-way: at the end, Run again does it, and on
-    // line 1 (or with no code yet) the robot is already at the start.
-    canRestart: Boolean(state.debug) && !stoppable && !end && d.cursor > 0,
+    tools: toolsFor(stage, lines.length, connected),
+    canSwitch: !["sending", "running"].includes(stage),
+    rules: kind === "steps" ? lines.map((_, i) => session.canChange(i)) : null,
     canCopy: lines.length > 0,
-    canClear: session.code("steps").length > 0 && !stoppable && !lineMoving(),
+    canClear: session.code("steps").length > 0 && !session.canStop() && !lineMoving(),
     mark: cfg.arcs && kind === "steps" ? { enabled: connected && state.phase === "paused" && !motorKeys } : null,
     arcWarn: kind === "arc" && steps.length > 0 && !steps.some((l) => /^#\s*spot \d+/.test(l.trim())),
     flash,
@@ -689,7 +737,7 @@ function driveFrame() {
   const f = sent && m.ms > 0 ? Math.min(1, (Date.now() - since) / m.ms) : 0;
   const pose = m.at(ease(f));
   map.placeRobot(pose, true);
-  setText(readout, poseText(pose));
+  setText(readout, poseText(pose, unitsOf(session.config)));
   motion.frame = requestAnimationFrame(driveFrame);
 }
 
@@ -748,7 +796,7 @@ installKeys({
   clearRun: actions.clearRun,
   copy: actions.copy,
   stop: actions.stop,
-  restart: actions.restart,
+  finish: actions.finish,
   arcs: () => Boolean(session.config.arcs),
   mark: actions.mark,
   setTab: actions.setTab,

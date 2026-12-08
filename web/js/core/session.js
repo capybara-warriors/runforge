@@ -19,8 +19,11 @@ import { loadSong, pickSong, saveSong } from "./songs.js";
 
 export { JOG_SPEED, NUDGE_TOLERANCE, RUN_SPEED };
 
-// Arrow-key step sizes: (mm, degrees) for one press.
-export const STEPS = Object.freeze([[5, 1], [10, 5], [25, 10], [50, 15], [100, 30]].map((s) => Object.freeze(s)));
+// Arrow-key step sizes: (mm, degrees) for one press; 25 mm · 10° to begin with. Nothing
+// smaller than 10 mm · 5°: on a real robot a 1° turn is about 1 mm at the wheel, inside
+// the gear lash, and a move that small may land inside the drive base's tolerance
+// without moving at all.
+export const STEPS = Object.freeze([[10, 5], [25, 10], [50, 15], [100, 30]].map((s) => Object.freeze(s)));
 
 // What the drive screen is doing, for the buttons and the keys (session.stage()):
 //   offline    no hub
@@ -106,7 +109,7 @@ export class Session {
       battery: null,
       uploadProgress: 0,
       keys: "drive",
-      stepIndex: 1,
+      stepIndex: 1, // 25 mm · 10°
       motorStepIndex: 2,
       motor: "C",
       attach: NO_GEARS(), // the gears on the attachment motors right now
