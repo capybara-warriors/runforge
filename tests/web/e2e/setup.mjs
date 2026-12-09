@@ -530,7 +530,7 @@ try {
 
   await page.reload();
   await until("s.state.phase === 'disconnected'");
-  await page.click("[data-action=settings]"); // Smooth arcs on: a preference, not part of the robot
+  await page.click("[data-action=settings]"); // Arcs on: a preference, not part of the robot
   await page.click(".switch-row");
   assert.equal(await page.getAttribute("[data-units-choice=in]", "aria-pressed"), "true");
   await page.click("[data-units-choice=mm]");
@@ -546,11 +546,11 @@ try {
   await onStep("name");
   assert.equal(await page.inputValue("[data-field=robot-name]"), "Third hub");
   assert.equal(await stepOf(), "Step 2 of 8: Name");
-  assert.equal(await page.evaluate(() => window.__runforge.onboarding.draft.arcs), true, "the new robot keeps the Smooth arcs setting");
+  assert.equal(await page.evaluate(() => window.__runforge.onboarding.draft.arcs), true, "the new robot keeps the Arcs setting");
   await page.click("[data-action=ob-leave]");
   await page.waitForSelector("#onboarding", { state: "hidden" });
   assert.deepEqual(await saved(), setup, "leaving it keeps the saved setup as it was");
-  ok("Set up this one starts the setup with that hub (at the name), keeping Smooth arcs on; Back to driving leaves the saved setup alone");
+  ok("Set up this one starts the setup with that hub (at the name), keeping Arcs on; Back to driving leaves the saved setup alone");
 
   // ?demo never asks, and doesn't touch the saved setup
   const demo = await context.newPage();

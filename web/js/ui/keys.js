@@ -104,8 +104,8 @@ export function installKeys(app) {
         if (!app.arcs()) return;
         app.mark();
         break;
-      case "s":
-      case "S":
+      case "l":
+      case "L":
         if (!app.runAs()) return; // only while Run as is on screen (the robot let go)
         app.setTab("steps");
         break;

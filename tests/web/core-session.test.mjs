@@ -401,7 +401,7 @@ describe("the arrow keys at a pause", () => {
     assert.ok(session.state.debug.cursor > 0 && session.state.debug.cursor < session.code("arc").length, "in the middle of an arcs run");
     const m = hub.writes.length;
     await session.move("forward");
-    assert.match(session.state.message, /middle of a Smooth arcs run/);
+    assert.match(session.state.message, /middle of an Arcs run/);
     assert.equal(session.state.kind, "arc");
     assert.deepEqual(since(hub, m), [], "nothing was sent");
   });
@@ -952,7 +952,7 @@ describe("changing the code", () => {
     assert.equal(session.setNumber(0, 0, "5").ok, false);
     assert.equal(session.deleteLine(0), false);
     assert.equal(session.note("x"), false);
-    assert.match(session.state.message, /made from the step code/);
+    assert.match(session.state.message, /made from the Lines code/);
     session.toggleBreak(1);
     assert.deepEqual(session.breaks("arc"), [1]);
     assert.deepEqual(session.breaks("steps"), []);

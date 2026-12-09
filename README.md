@@ -51,7 +51,7 @@ The code is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()
 
 **Try it without a robot:** press "Try it without a robot" on the first screen, or open [capybara-warriors.github.io/runforge/?demo](https://capybara-warriors.github.io/runforge/?demo).
 
-**Smooth arcs** are off to begin with, because most runs are straights and turns. Turn them on in the settings and you can mark must-hit spots (`p`) and get a second version of the code that swoops through them with `arc()`. Which one runs is picked with **Steps | Smooth arcs** (`s` / `a`), which is on screen once the robot has let go (after Finish, or before the first run): that is the moment to choose how to run it. Driving always writes the Steps; an arrow key at the end of a Smooth arcs run goes back to the Steps and drives.
+**Arcs** are off to begin with, because most runs are straights and turns. Turn them on in the settings and you can mark must-hit spots (`p`) and get a second version of the code that swoops through them with `arc()`. Which one runs is picked with **Lines | Arcs** (`l` / `a`), which is on screen once the robot has let go (after Finish, or before the first run): that is the moment to choose how to run it. Driving always writes the Lines code; an arrow key at the end of an Arcs run goes back to Lines and drives.
 
 The rest of this page is about the older terminal app, which does the same job from a terminal window. It is still here for teams that prefer it.
 

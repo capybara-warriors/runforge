@@ -98,9 +98,9 @@ const ICONS = {
 
 // Glyphs drawn on the house 16 x 16 grid at the house 1.3 line (newer ones go here).
 const GLYPHS = {
-  // Run as Steps: a path of straight lines with a sharp corner
+  // Run as Lines: a path of straight lines with a sharp corner
   pathSharp: "M2.5 13.5h4.5V3.5h6.5",
-  // Run as Smooth arcs: the same path with that corner rounded
+  // Run as Arcs: the same path with that corner rounded
   pathRound: "M2.5 13.5h1.5a3 3 0 0 0 3-3V6.5a3 3 0 0 1 3-3h3.5",
 };
 

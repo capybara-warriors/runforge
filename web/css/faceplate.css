@@ -438,7 +438,7 @@ kbd {
 .code-end { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
 .run-as { display: flex; align-items: center; order: 3; }
 .code-tabs .seg { font-size: var(--fs-sm); padding: 0 10px; gap: 6px; }
-/* Run as's glyphs: a path with a sharp corner (Steps), the same path rounded (Smooth arcs); muted at
+/* Run as's glyphs: a path with a sharp corner (Lines), the same path rounded (Arcs); muted at
    rest, full while hovered, focused or picked */
 .code-tabs [data-kind="steps"] { --gh: var(--cat-sky); }
 .code-tabs [data-kind="arc"] { --gh: var(--cat-aqua); }

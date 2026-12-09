@@ -347,7 +347,7 @@ export class Onboarding {
 
   // The hub picked is not the saved robot's, and the team said "Set up this one".
   setUpThisOne() {
-    // A new robot, but the same browser: the preferences (Smooth arcs, the names in the
+    // A new robot, but the same browser: the preferences (Arcs, the names in the
     // copied code) stay as they were set.
     const now = this.app.config();
     this._reset("flow", { ...store.defaults(), arcs: Boolean(now.arcs), names: copy(now.names) });

@@ -19,7 +19,7 @@ const isCode = (line) => line.trim() !== "" && !line.trim().startsWith("#");
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 const UNIT_WORDS = { mm: "millimeters", deg: "degrees", ms: "milliseconds", speed: "speed" };
 
-// With arcs on in the settings, "Steps | Smooth arcs" picks how the same path is run. It
+// With arcs on in the settings, "Lines | Arcs" picks how the same path is run. It
 // is on screen only with the robot let go (the one moment the choice means something:
 // "how do I run this now?"), in the row of buttons after Run and Step. The arcs view says
 // what it is in one line (and warns when no spots are marked).
@@ -42,9 +42,9 @@ export class CodePanel {
     this.view = null;
     this._key = "";
 
-    this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Run as", title: "Run as: Steps (one move at a time) or Smooth arcs (the same path as one flowing drive)" });
-    this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Run as Steps: one move at a time, the code you drive and change (s)", onclick: () => actions.setTab("steps") }, icon("pathSharp", 16), "Steps", h("kbd", {}, "s"));
-    this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Run as Smooth arcs: the same path as one flowing drive (a)", onclick: () => actions.setTab("arc") }, icon("pathRound", 16), "Smooth arcs", h("kbd", {}, "a"));
+    this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Run as", title: "Run as: Lines (one move at a time) or Arcs (the same path as one flowing drive)" });
+    this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Run as Lines: one move at a time, the code you drive and change (l)", onclick: () => actions.setTab("steps") }, icon("pathSharp", 16), "Lines", h("kbd", {}, "l"));
+    this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Run as Arcs: the same path as one flowing drive (a)", onclick: () => actions.setTab("arc") }, icon("pathRound", 16), "Arcs", h("kbd", {}, "a"));
     this.tabs.append(this.stepsTab, this.arcTab);
     this.runAs = h("div", { class: "run-as" }, this.tabs);
 
@@ -82,12 +82,12 @@ export class CodePanel {
     this.toolbar = h("div", { class: "code-toolbar", role: "toolbar", "aria-label": "Run the code" }, this.runBtn, this.stopBtn, this.stepBtn, this.finishBtn);
 
     // The arcs view: what it is, and a warning when no spots are marked.
-    this.arcNote = h("div", { class: "code-note", "data-value": "arc-note" }, "Smooth arcs: the Steps' path as one flowing drive. It changes when the Steps do.");
+    this.arcNote = h("div", { class: "code-note", "data-value": "arc-note" }, "Arcs: the same path as one flowing drive. It changes when the Lines code does.");
     this.arcWarn = h(
       "div",
       { class: "code-warn", "data-value": "arc-warn", role: "note" },
       icon("warn", 18),
-      h("span", {}, "No spots marked, so this is one curve from start to end and it cuts the corners. In Steps, press p where the robot must pass."),
+      h("span", {}, "No spots marked, so this is one curve from start to end and it cuts the corners. In Lines, press p where the robot must pass."),
     );
     this.status = h("span", { class: "code-status", "aria-live": "polite" });
     this.statusRow = h("div", { class: "code-status-row" }, this.status);

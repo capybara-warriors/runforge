@@ -88,7 +88,7 @@ export function openCopy(session, { kind = "steps", option = "moves" } = {}) {
     );
     if (kindBar) {
       kindBar.replaceChildren(
-        ...[["steps", "Steps"], ["arc", "Smooth arcs"]].map(([k, label]) =>
+        ...[["steps", "Lines"], ["arc", "Arcs"]].map(([k, label]) =>
           h("button", { type: "button", role: "tab", class: "seg", "aria-selected": String(k === currentKind), "data-kind": k, onclick: () => ((currentKind = k), render()) }, label),
         ),
       );

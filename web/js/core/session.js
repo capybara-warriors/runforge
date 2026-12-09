@@ -210,7 +210,7 @@ export class Session {
   // numbers, and the choice is "how do I run this now?", so it is made only with the
   // robot let go (released), on the launch spot before anything ran (start), or with no
   // hub. Live and away from the launch spot it is refused: Finish first. Driving always
-  // writes the Steps (an arrow key in the arcs view goes back to them: _backToSteps()).
+  // writes the Lines code (an arrow key in the arcs view goes back to them: _backToSteps()).
   setKind(kind) {
     const k = kind === "arc" && this.config.arcs ? "arc" : "steps";
     if (k === this._kind()) return true;
@@ -258,7 +258,7 @@ export class Session {
 
   // Why the code can't be changed right now, or null if it can.
   _codeLocked() {
-    if (this._kind() === "arc") return "The arcs are made from the step code: to change them, change the Steps (Run as Steps, with the robot let go).";
+    if (this._kind() === "arc") return "The arcs are made from the Lines code: to change them, change that (Run as Lines, with the robot let go).";
     const dbg = this.state.debug;
     if (this._loading || (dbg && dbg.status !== "paused" && dbg.status !== "finished") || moves(this._jog.busy) || this._jog.queue.some((q) => moves(q[0]))) {
       return "Wait until the robot stops, then change the code.";
@@ -727,7 +727,7 @@ export class Session {
     return false;
   }
 
-  // An arrow key while the smooth arcs are on screen. The arcs are another way to run
+  // An arrow key while the arcs are on screen. The arcs are another way to run
   // the same path, and the path is driven in steps: at the start or the end (where both
   // leave the robot in the same place) switch back to the steps and drive. In the
   // middle of an arcs run the robot is somewhere the steps never go, so say what to do.
@@ -739,7 +739,7 @@ export class Session {
       return false;
     }
     if (middle) {
-      this._say(null, "The arrow keys change the Steps, and this is the middle of a Smooth arcs run. Press Finish, carry the robot back, then drive.");
+      this._say(null, "The arrow keys change the Lines code, and this is the middle of an Arcs run. Press Finish, carry the robot back, then drive.");
       return false;
     }
     const atEnd = Boolean(dbg) && dbg.cursor > 0;

@@ -717,7 +717,7 @@ try {
   await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
   assert.equal(await page.$(".cl .num-tok, .cl [data-action=delete-line]"), null, "nothing to change in the arcs");
   await shot("15-arcs-on");
-  await page.keyboard.press("s");
+  await page.keyboard.press("l");
   await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
   await page.click("[data-action=settings]");
   await page.click(".switch-row");
@@ -859,9 +859,9 @@ try {
   await page.waitForSelector("[data-action=clear-run]:disabled");
   ok("Clear run (n): on with code, asks first, then the code is empty, the map robot is on START, and it is off with no code");
 
-  // ------------------------------------------------------------ smooth arcs: a second way to run the same path
+  // ------------------------------------------------------------ arcs: a second way to run the same path
   await page.click("[data-action=settings]");
-  assert.match(await page.textContent("dialog.settings"), /Smooth arcs[\s\S]*Worth it/);
+  assert.match(await page.textContent("dialog.settings"), /Arcs[\s\S]*Worth it/);
   await page.click(".switch-row");
   await page.click("[data-action=settings-close]");
   await page.waitForSelector("dialog[open]", { state: "detached" });
@@ -869,9 +869,9 @@ try {
   await page.waitForSelector(".run-as:not([hidden])");
   assert.equal((await saved()).arcs, true);
   assert.equal(await state("s.config.arcs"), true);
-  assert.match(await page.textContent(".run-as"), /^\s*Steps\s*s?\s*Smooth arcs\s*a?\s*$/);
-  assert.match(await page.getAttribute(".code-tabs", "title"), /^Run as: Steps .* or Smooth arcs/);
-  ok("Smooth arcs on, then a reload: still on; the toggle reads Steps | Smooth arcs, titled Run as");
+  assert.match(await page.textContent(".run-as"), /^\s*Lines\s*l?\s*Arcs\s*a?\s*$/);
+  assert.match(await page.getAttribute(".code-tabs", "title"), /^Run as: Lines .* or Arcs/);
+  ok("Arcs on, then a reload: still on; the toggle reads Lines | Arcs, titled Run as");
   await page.click("[data-action=connect]");
   await pausedAt(0);
   assert.ok(await page.isHidden("[data-action=mark-spot]"), "no separate Mark a spot button");
@@ -936,9 +936,9 @@ try {
   await atStart();
   await page.keyboard.press("a");
   await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
-  assert.match(await page.textContent("[data-value=arc-note]"), /path as one flowing drive[\s\S]*when the Steps do/);
+  assert.match(await page.textContent("[data-value=arc-note]"), /path as one flowing drive[\s\S]*when the Lines code does/);
   assert.match(await page.textContent("[data-value=arc-warn]"), /No spots marked[\s\S]*cuts the corners[\s\S]*press p/);
-  assert.ok(await page.isHidden("#key-hints [data-key=p]"), "no p in the arcs view: spots are marked in the Steps");
+  assert.ok(await page.isHidden("#key-hints [data-key=p]"), "no p in the arcs view: spots are marked in Lines");
   const arcLines = await state("s.code('arc')");
   assert.ok(arcLines.length >= 2 && /^robot\.arc\(/.test(arcLines[0]), arcLines.join(" / "));
   await shot("27-arcs-view");
@@ -977,21 +977,21 @@ try {
 
   // in the middle of an arcs run the arrow keys say what to do
   await page.keyboard.press("ArrowUp");
-  await page.waitForFunction(() => /middle of a Smooth arcs run/.test(document.querySelector(".banner-message").textContent));
+  await page.waitForFunction(() => /middle of an Arcs run/.test(document.querySelector(".banner-message").textContent));
   assert.equal(await state("s.state.kind"), "arc");
   ok("an arrow key in the middle of an arcs run: the banner says what to do instead");
 
-  // at the end, an arrow key switches back to the Steps and drives
+  // at the end, an arrow key switches back to Lines and drives
   await page.keyboard.press("Enter");
   await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
   await page.keyboard.press("1");
   await page.keyboard.press("ArrowUp");
   await until("s.state.kind === 'steps'");
   assert.ok(await page.isHidden(".run-as"), "the robot is live: no Run as");
-  await page.waitForFunction(() => /Switched to Steps to drive/.test(document.querySelector("#toast")?.textContent || ""));
+  await page.waitForFunction(() => /Switched to Lines to drive/.test(document.querySelector("#toast")?.textContent || ""));
   await idle();
   await codeIs([...stepCode.slice(0, 2), stepCode[2].replace(/\d+/, (n) => String(Number(n) + 10))]);
-  ok("an arrow key at the end of an arcs run switches to Steps (and says so) and drives: the last line grows by 10 mm");
+  ok("an arrow key at the end of an arcs run switches to Lines (and says so) and drives: the last line grows by 10 mm");
 
   // a spot marked: no warning
   await page.keyboard.press("p");
@@ -1006,7 +1006,7 @@ try {
   assert.ok(await page.isHidden("[data-value=arc-warn]"), "no warning once a spot is marked");
   await shot("29-arcs-with-spot");
   ok("with a spot marked (p) the arcs view has no warning");
-  await page.keyboard.press("s");
+  await page.keyboard.press("l");
   await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
 
   // ------------------------------------------------------------ round 7: editing while live, Run as, the key hints
@@ -1053,7 +1053,7 @@ try {
   await page.waitForSelector(".run-as:not([hidden])");
   await page.click(".code-tabs [data-kind=arc]");
   await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
-  await page.keyboard.press("s");
+  await page.keyboard.press("l");
   await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
   ok("Run as is hidden while the robot is live (a does nothing, nothing ends); once it is let go it shows, and a click or s switches");
 
@@ -1171,7 +1171,7 @@ try {
         const s = r.session;
         s.setConfig({ ...s.config, arcs });
         s._program = { lines, breaks: { steps: [], arc: [] }, kind: arcs ? "arc" : "steps" };
-        s.state.kind = arcs ? "arc" : "steps"; // with arcs on, run the Smooth arcs
+        s.state.kind = arcs ? "arc" : "steps"; // with arcs on, run the Arcs
         s._save();
         r.render();
       }, [LONG, arcs]);
@@ -1229,7 +1229,7 @@ try {
     // a and s only while Run as is on screen
     await page.keyboard.press("a");
     await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
-    await page.keyboard.press("s");
+    await page.keyboard.press("l");
     await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
     await page.keyboard.press("Enter"); // Run
     await until("s.stage() === 'plotting' && !s.state.jog.busy", 30000);
@@ -1287,7 +1287,7 @@ try {
   await demo.waitForSelector("dialog[open]", { state: "detached" });
   await demo.reload();
   await demo.waitForFunction(() => window.__runforge && window.__runforge.session.state.phase === "paused", null, { timeout: 15000 });
-  assert.equal(await demo.evaluate(() => window.__runforge.session.config.arcs), true, "the demo's Smooth arcs survive a reload");
+  assert.equal(await demo.evaluate(() => window.__runforge.session.config.arcs), true, "the demo's Arcs survive a reload");
   assert.equal(await demo.evaluate(() => window.__runforge.session.code("steps").length), 1, "and so does its code");
   assert.equal(await demo.evaluate(() => JSON.parse(localStorage.getItem("runforge.demo:runforge.setup.v1")).team), "Demo");
   await demo.close();

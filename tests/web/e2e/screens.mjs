@@ -139,7 +139,7 @@ try {
   await page.waitForSelector("dialog.settings[open]");
   await shot("11-settings");
 
-  // Smooth arcs on, still paused (the Run as choice in the code panel, p in the keys), then
+  // Arcs on, still paused (the Run as choice in the code panel, p in the keys), then
   // motor keys.
   await page.click("[data-field=arcs]");
   await page.click("[data-action=settings-close]");

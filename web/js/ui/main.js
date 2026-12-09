@@ -4,7 +4,7 @@
 //   ?demo        pretend hub, a ready-made setup, straight into driving; the demo keeps
 //                its own setup and program (under "runforge.demo:" keys), so nothing is
 //                saved over this browser's real setup or program, and a reload keeps the
-//                demo's settings (Smooth arcs) and code
+//                demo's settings (Arcs) and code
 //   ?fake        the pretend hub everywhere (onboarding too), real localStorage
 //   ?fake=fast   the same, 20x faster (the end-to-end tests)
 
@@ -184,9 +184,9 @@ const lineMoving = () => {
   const d = session.state.debug;
   return Boolean(d && (d.status === "running" || d.status === "starting"));
 };
-// The code on screen: the step code, or the smooth arcs when arcs are on and picked.
+// The code on screen: the step code, or the arcs when arcs are on and picked.
 const kindNow = () => (session.config.arcs && session.state.kind === "arc" ? "arc" : "steps");
-// "Run as" (Steps | Smooth arcs) is on screen, and s / a work, only with the robot let go:
+// "Run as" (Lines | Arcs) is on screen, and l / a work, only with the robot let go:
 // released, on the launch spot before anything ran, or with no hub (Session.CAN_SWITCH).
 const runAsShown = () => Boolean(session.config.arcs) && Session.CAN_SWITCH.includes(session.stage());
 
@@ -230,7 +230,7 @@ const actions = {
   },
   async note() {
     ui.lastKey = "note";
-    if (kindNow() === "arc") return toast("Notes go in the Steps. Press s to see them.");
+    if (kindNow() === "arc") return toast("Notes go in the Lines code. Press l to see it.");
     if (lineMoving()) return toast("Wait until the robot stops, then add the note.");
     const at = codePanel.noteLine();
     const label = at === null ? "A note for the code, where the robot is now" : `A note for the code, above line ${at + 1}`;
@@ -533,7 +533,7 @@ function keyHints(stage, motorKeys) {
     words: motorKeys ? "pick and turn a motor" : "drive",
   };
   const size = { keys: [key("[", () => actions.stepBy(-1)), key("]", () => actions.stepBy(1))], words: "move size" };
-  // the middle of an arcs run: the arrows would change the Steps, so they are off
+  // the middle of an arcs run: the arrows would change the Lines code, so they are off
   const driving = kindNow() === "arc" && stage === "paused" ? [] : [arrows, size];
   const one = (cap, action, words) => ({ keys: [key(cap, action)], words });
   const extras = [
@@ -562,10 +562,10 @@ function keyHints(stage, motorKeys) {
 // as on screen it says what that choice is.
 function statusText(stage, d, count, kind) {
   const runAs = runAsShown() && count;
-  if (!gate.connected) return count ? (runAs ? "Connect the hub to run, as Steps or as Smooth arcs." : "Connect the hub to run this code.") : "";
+  if (!gate.connected) return count ? (runAs ? "Connect the hub to run, as Lines or as Arcs." : "Connect the hub to run this code.") : "";
   if (stage === "released" || stage === "start") {
     if (!count) return "";
-    if (runAs) return "Run as Steps (move by move) or Smooth arcs (one flowing drive).";
+    if (runAs) return "Run as Lines (move by move) or Arcs (one flowing drive).";
     return stage === "released" ? "Let go. Any number can change; click a line number to stop there." : "On the launch spot. Click a line number to stop there.";
   }
   if (!d) return "";
@@ -590,10 +590,10 @@ function render() {
   root.dataset.keys = motorKeys ? "motor" : "drive";
   banner.render(state);
 
-  // An arrow key in the arcs view went back to the Steps: say so, once.
+  // An arrow key in the arcs view went back to Lines: say so, once.
   if (session.switchedToSteps && session.switchedToSteps !== ui.switchedSeen) {
     ui.switchedSeen = session.switchedToSteps;
-    toast("Switched to Steps to drive.");
+    toast("Switched to Lines to drive.");
   }
 
   // The map comes from the code alone: the path, the spots, and the robot where the code
@@ -613,7 +613,7 @@ function render() {
     arcPath: arcSim ? arcSim.path : null,
     pins: pinsOf(steps, stepsSim),
     fitKey: steps.length ? `code-${ui.fitEpoch}` : "empty",
-    legend: [{ kind: "code", text: "the code" }, cfg.arcs && { kind: "arc", text: "smooth arcs" }].filter(Boolean),
+    legend: [{ kind: "code", text: "the code" }, cfg.arcs && { kind: "arc", text: "arcs" }].filter(Boolean),
     units: unitsOf(cfg),
   });
   if (!driving) setText(readout, poseText(pose, unitsOf(cfg)));
