@@ -43,8 +43,8 @@ export class CodePanel {
     this._key = "";
 
     this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Run as", title: "Run as: Steps (one move at a time) or Smooth arcs (the same path as one flowing drive)" });
-    this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Run as Steps: one move at a time, the code you drive and change (s)", onclick: () => actions.setTab("steps") }, "Steps", h("kbd", {}, "s"));
-    this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Run as Smooth arcs: the same path as one flowing drive (a)", onclick: () => actions.setTab("arc") }, "Smooth arcs", h("kbd", {}, "a"));
+    this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Run as Steps: one move at a time, the code you drive and change (s)", onclick: () => actions.setTab("steps") }, icon("pathSharp", 16), "Steps", h("kbd", {}, "s"));
+    this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Run as Smooth arcs: the same path as one flowing drive (a)", onclick: () => actions.setTab("arc") }, icon("pathRound", 16), "Smooth arcs", h("kbd", {}, "a"));
     this.tabs.append(this.stepsTab, this.arcTab);
     this.runAs = h("div", { class: "run-as" }, this.tabs);
 

@@ -11,7 +11,7 @@ It was built for the Capybara Warriors' FIRST LEGO League season, and they're sh
 You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.pybricks.com](https://code.pybricks.com)) and a laptop with Bluetooth. Safari and Firefox can't talk to a hub, and neither can an iPad.
 
 1. **Set up your robot, once.** Turn the hub on, press **Connect** and pick it from the list. Give the robot a name. RunForge wiggles each motor and asks what moved (the left wheel, rolling forward?), so there are no ports to look up, and it shows you the port letter it found. Two short calibration drives measure your wheels (you can skip them and do them later). Then say which attachments are on the robot and pick their gears from a list of LEGO gear sizes. The last screen lists everything RunForge now knows about your robot in plain words. It is always there under **Robot setup**: change one part when the robot changes, save the setup to a file to share with the rest of the team, or set up a different robot.
-2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it, and every move appears in the code panel as you make it: a few `straight()` and `turn()` lines. Pick how far each press goes with the move size (10, 25, 50 or 100 mm, and 5, 10, 15 or 30 degrees; keys `1`–`4`, or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors.
+2. **Drive.** Put the robot on its launch spot. When the light turns green, the arrow keys drive it, and every move appears in the code panel as you make it: a few `straight()` and `turn()` lines. Pick how far each press goes with the move size (10, 25, 50 or 100 mm, and 5, 10, 15 or 30 degrees; keys `1`–`4`, or `[` and `]`). `u` takes the last move back, and the robot really drives it back. `m` switches the arrows to the attachment motors, with their own four sizes (5, 15, 45 or 90 degrees, same keys).
 3. **Finish, carry it back, run it.** One rule for Enter: while the robot is live and away from the launch spot, Enter means **Finish**; once it has let go, Enter means **Run**.
    - **Finish** (Enter) ends the program on the hub, so the motors let go and the wheels don't fight you when you pick the robot up. The code stays, and the cursor goes back to line 1.
    - Carry the robot back to the launch spot. Nothing moves until you press **Run** (Enter) or **Step** (Space). Then the gyro gets ready (hands off) and it goes.
@@ -31,10 +31,10 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
 | Keys | What they do |
 |---|---|
 | ← ↑ → ↓ | drive (up/down = straight, left/right = turn) whenever the robot is waiting; the moves go into the code where the robot is |
-| `[` `]` or `1`–`4` | move size (`1`–`5` for the motor keys) |
+| `[` `]` or `1`–`4` | move size (the drive keys and the motor keys each keep their own) |
 | `u` | undo the last move |
 | `#` | add a note to the code |
-| `m` | motor keys and back: ← → pick an attachment motor, ↑ ↓ turn it one step |
+| `m` | motor keys and back: ← → pick an attachment motor, ↑ ↓ turn it by the move size |
 | Enter | the main button: **Run** (once the robot has let go), **Continue** (at a pause), **Finish** (at the end, or while you drive) |
 | Space | step: run one line, then pause |
 | `f` | Finish from a pause part-way: give up this run and carry the robot back |

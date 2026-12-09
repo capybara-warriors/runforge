@@ -16,14 +16,14 @@ import { songLines, tones } from "./songs.js";
 // The arrow keys drive at one calm speed, fast enough not to be boring and slow enough
 // to stop where you want. Code lines drive at mission speed, the way a real run does.
 export const JOG_SPEED = Object.freeze({ mm: 150, deg: 90 });
-// How close the arrow keys' moves must land before the hub says they are done: much
-// tighter than the drive base's own "done" (about 13 mm and 13 degrees on SPIKE
-// motors; see "Arrow-key moves land where they were asked" in web/DESIGN.md). The app
-// writes the number that was asked for when the robot landed within this of it.
-export const NUDGE_TOLERANCE = Object.freeze({ mm: 2, deg: 1, mmPerS: 10, degPerS: 10 });
-// The longest an arrow-key move waits to land inside that tolerance, in ms. A robot
-// pushing against something never gets there: then the hub reports where it is.
-export const NUDGE_WAIT_MS = 3000;
+// The drive base's own "done" tolerance (position), which the hub program reports at the
+// green light (TOL mm deg). This is the fallback until it has: about 13 mm and 13 degrees
+// for SPIKE motors with 56 mm wheels 112 mm apart. See "Arrow-key moves land where they
+// were asked" in web/DESIGN.md.
+export const DONE_TOLERANCE = Object.freeze({ mm: 13, deg: 13 });
+// What a landing may be off by on top of that and still count as "got there": robot.distance()
+// is whole mm and the AT line is read a moment after done().
+export const LANDING_MARGIN = Object.freeze({ mm: 2, deg: 2 });
 export const RUN_SETTINGS =
   "robot.settings(straight_speed=350, straight_acceleration=700, turn_rate=350, turn_acceleration=700)";
 
@@ -169,8 +169,9 @@ def commands():
 //   R 150 45 = robot.arc(radius=150, angle=45)                 A C 200 -90 = right_arm.run_angle(200, -90)
 //   GG 12,36 - = set_gears(left=[12, 36])  (left, then right)  W 500 = wait(500)
 //   S 350 350 = speeds (run speed for code lines, a calmer one for the arrow keys)
-//   S 150 90 1 = the arrow keys' speed with their tight landing (NUDGE_TOLERANCE): the
-//                hub waits until the robot has settled before it answers
+//   S 150 90 1 = the arrow keys' speed; 1 = an arrow-key move that gets stuck (stalled:
+//                a wall, a mission model) gives up, holds where it is and says STALLED
+//                before its AT, instead of pushing for ever
 //   X = let go of the wheels     G C 12,36 = gears on one motor     Q = quit
 //   N = start the song (just for fun). song = { notes, tempo } or null; it is built
 //   into the program, so N is one short command. While it plays, a drive move is
@@ -185,8 +186,6 @@ export function debugProgram(config, song = null) {
   const notes = song ? tones(song.notes, song.tempo).map((t) => `(${t.join(", ")})`).join(", ") : "";
   return `# runforge:debug
 ${setupCode(config)}
-
-from pybricks.tools import StopWatch
 
 SONG = [${notes}]  # (hz, ms sounding, ms silent) for each note; hz 0 = a rest
 song = []  # the notes still to play
@@ -205,46 +204,39 @@ def idle():
         wait(5)
 
 
-# The drive base calls a move done while it is still up to about 13 mm or 13 degrees
-# from where it was asked to go (then=HOLD pulls it the rest of the way). For the code
-# lines of a run that is right: it is what the copied code does. The arrow keys ask for
-# a tight landing instead (S ... 1), so the hub reports where the robot really stopped.
-DONE = (robot.distance_control.target_tolerances(), robot.heading_control.target_tolerances())
-precise = False
+# A move is done when the drive base says so, with its own tolerances (a few mm and
+# degrees: the most its motors can be sure of reaching). then=HOLD keeps the target it
+# was asked for, and the next move starts from that target, not from where the robot
+# stands, so a robot that stopped a degree short does not carry the error on.
+# jogging = the arrow keys are driving (S ... 1): a move that gets stuck (a wall) never
+# becomes done, so it gives up when the drive base says it is stalled, holds where it
+# really is, and says so.
+jogging = False
 
 
-def settle(ms):
-    # Until the drive base is done, or (ms not None) at most ms.
-    clock = StopWatch()
-    while not robot.done() and (ms is None or clock.time() < ms):
-        idle()
+def stuck():
+    print("STALLED")
+    robot.stop()
+    robot.straight(0, wait=False)  # hold here: the next move starts from where it really is
 
 
 def drive(start):
-    # start(wait) begins a drive move. While the song plays, don't wait inside it:
-    # keep the notes coming until the move is done. An arrow-key move waits for its
-    # tight landing, but never for ever (a robot pushing on a wall never gets there).
-    if song or precise:
+    # start(wait) begins a drive move. While the song plays (or the arrow keys drive),
+    # don't wait inside it: keep the notes coming until the move is done.
+    if song or jogging:
         start(False)
-        settle(${NUDGE_WAIT_MS} if precise else None)
+        while not robot.done():
+            if jogging and robot.stalled():
+                stuck()
+                break
+            idle()
     else:
         start(True)
 
 
-def landing(tight):
-    # The tolerances the drive base calls a move done within: tight for the arrow keys.
-    global precise
-    precise = tight
-    if tight:
-        robot.distance_control.target_tolerances(speed=${NUDGE_TOLERANCE.mmPerS}, position=${NUDGE_TOLERANCE.mm})
-        robot.heading_control.target_tolerances(speed=${NUDGE_TOLERANCE.degPerS}, position=${NUDGE_TOLERANCE.deg})
-        settle(1000)  # the line before may still be pulling in: let it land first
-    else:
-        robot.distance_control.target_tolerances(*DONE[0])
-        robot.heading_control.target_tolerances(*DONE[1])
-
-
 ${GYRO_WAIT}speed(${RUN_SPEED.mm}, ${RUN_SPEED.deg})
+# the drive base's own "done" tolerances (mm, degrees), for the app
+print("TOL", robot.distance_control.target_tolerances()[1], robot.heading_control.target_tolerances()[1])
 
 
 def gears_from(text):
@@ -256,6 +248,7 @@ def gears_from(text):
 
 
 def do(cmd):
+    global jogging
     if cmd[0] == "F":
         drive(lambda w: robot.straight(float(cmd[1]), wait=w))
     elif cmd[0] == "T":
@@ -276,7 +269,7 @@ def do(cmd):
         wait(int(cmd[1]))
     elif cmd[0] == "S":
         speed(int(cmd[1]), int(cmd[2]))
-        landing(len(cmd) > 3 and cmd[3] == "1")
+        jogging = len(cmd) > 3 and cmd[3] == "1"
     elif cmd[0] == "X":
         robot.stop()  # coast, so the wheels don't fight you when you pick it up
 

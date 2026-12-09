@@ -50,7 +50,6 @@ export function installKeys(app) {
       case "2":
       case "3":
       case "4":
-      case "5":
         app.setStep(Number(e.key) - 1);
         break;
       case "u":

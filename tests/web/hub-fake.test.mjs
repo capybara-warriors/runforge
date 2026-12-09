@@ -88,8 +88,8 @@ async function debugging() {
   const c = await connected();
   await c.hub.run(DEBUG);
   assert.deepEqual(c.ev.line, [], "replies come later, never inside run()");
-  await lineCount(c.ev, 3);
-  assert.deepEqual(c.ev.line, ["CALIBRATING", "BAT 7900", "DEBUG READY"]);
+  await lineCount(c.ev, 4);
+  assert.deepEqual(c.ev.line, ["CALIBRATING", "BAT 7900", "TOL 13 13", "DEBUG READY"], "TOL: the drive base's own done tolerances");
   return c;
 }
 
@@ -100,7 +100,7 @@ const atOf = (reply) => {
   return reply[0].split(" ").slice(1).map(Number);
 };
 
-test("debug: CALIBRATING, BAT, DEBUG READY, then AT and BAT after every command", async () => {
+test("debug: CALIBRATING, BAT, TOL, DEBUG READY, then AT and BAT after every command", async () => {
   const { hub, ev } = await debugging();
   assert.equal(hub.running, true);
   assert.deepEqual(await ask(hub, ev, "F 200", 2), ["AT 200 0.0 0 0", "BAT 7850"]);
@@ -116,6 +116,32 @@ test("debug: CALIBRATING, BAT, DEBUG READY, then AT and BAT after every command"
   await until(ev, () => !hub.running);
   assert.equal(ev.line.at(-1), "DONE");
   assert.deepEqual(ev.running, [true, false]);
+});
+
+test("debug: a move that lands short holds there, and the next starts from the target", async () => {
+  const { hub, ev } = await debugging();
+  hub.landing.short = { mm: 1, deg: 2 };
+  let [d, h] = atOf(await ask(hub, ev, "T 15", 2));
+  assert.ok(Math.abs(h - 13.2) < 0.01, `2 degrees short (and the gyro's 1.3%): ${h}`);
+  [d, h] = atOf(await ask(hub, ev, "F 10", 2));
+  assert.equal(d, 9, "1 mm short");
+  assert.ok(Math.abs(h - 13.2) < 0.01, "a straight keeps the heading it holds");
+  [d, h] = atOf(await ask(hub, ev, "T 15", 2));
+  assert.ok(Math.abs(h - 28.39) < 0.01, `from the target (15), not from 13: ${h}`);
+  [d] = atOf(await ask(hub, ev, "F 10", 2));
+  assert.equal(d, 19, "from the target (10), not from 9");
+});
+
+test("debug: a blocked move stops partway; with the arrow keys' S ... 1 it says STALLED", async () => {
+  const { hub, ev } = await debugging();
+  hub.landing.blocked = true;
+  let [d] = atOf(await ask(hub, ev, "F 100", 2));
+  assert.equal(d, 40, "40% of the way");
+  await ask(hub, ev, "S 150 90 1", 2);
+  assert.deepEqual(await ask(hub, ev, "F 100", 3), ["STALLED", "AT 80 0.0 0 0", "BAT 7848"]);
+  hub.landing.blocked = false;
+  [d] = atOf(await ask(hub, ev, "F 10", 2));
+  assert.equal(d, 90, "the next move starts from where it got stuck");
 });
 
 test("debug: H turns to a heading the short way round and lands within half a degree", async () => {
@@ -184,7 +210,7 @@ test("debug: Q ends with DONE; a command after a pause is just the next command"
   await ask(hub, ev, "F 100", 2);
   await tick(30); // a pause: the program keeps running, nothing is printed
   assert.equal(hub.running, true);
-  assert.equal(ev.line.length, 5);
+  assert.equal(ev.line.length, 6);
   assert.deepEqual((await ask(hub, ev, "F 100", 2))[0], "AT 200 0.0 0 0");
   await hub.writeLine("Q");
   await until(ev, () => !hub.running);
@@ -227,8 +253,8 @@ test("debug: run() replaces the running program", async () => {
   const { hub, ev } = await debugging();
   await hub.run(SETUP);
   assert.deepEqual(ev.running, [true, false, true]);
-  await lineCount(ev, 5);
-  assert.deepEqual(ev.line.slice(3), ["PORTS ABCD", "SETUP READY"]);
+  await lineCount(ev, 6);
+  assert.deepEqual(ev.line.slice(4), ["PORTS ABCD", "SETUP READY"]);
 });
 
 test("stop() ends the program; halt() waits for it", async () => {

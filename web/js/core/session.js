@@ -14,10 +14,10 @@ import { INTERNAL_NAMES, arcCode, gearsOk, mergeMotors, namesFromConfig, ratio, 
 import { defaults, loadProgram, saveProgram } from "./config.js";
 import { displayLine, isCodeLine, lineNumbers, mergeLines, movesFromLines, parseLine, setLineNumber, wireCommand } from "./lines.js";
 import { pyRound } from "./path_math.js";
-import { JOG_SPEED, NUDGE_TOLERANCE, RUN_SPEED, debugProgram } from "./programs.js";
+import { DONE_TOLERANCE, JOG_SPEED, LANDING_MARGIN, RUN_SPEED, debugProgram } from "./programs.js";
 import { loadSong, pickSong, saveSong } from "./songs.js";
 
-export { JOG_SPEED, NUDGE_TOLERANCE, RUN_SPEED };
+export { DONE_TOLERANCE, JOG_SPEED, LANDING_MARGIN, RUN_SPEED };
 
 // Arrow-key move sizes: (mm, degrees) for one press; 25 mm · 10° to begin with. Nothing
 // smaller than 10 mm · 5°: on a real robot a 1° turn is about 1 mm at the wheel, inside
@@ -37,8 +37,10 @@ export const STEPS = Object.freeze([[10, 5], [25, 10], [50, 15], [100, 30]].map(
 //   plotting   live at the end of the code: the arrow keys write it
 // One rule for Enter: live and away from the launch spot (paused or plotting) Enter
 // never starts a run from the top; released (or live on the launch spot) it runs.
-// The motor keys' step, in degrees (at the ARM when the motor has an attachment's gears).
-export const MOTOR_STEPS = Object.freeze([1, 5, 15, 45, 90]);
+// The motor keys' move sizes, in degrees (at the ARM when the motor has an attachment's
+// gears); 15° to begin with. Nothing smaller than 5°: like a 1° turn of the robot, a 1°
+// turn of a motor is inside the gear lash.
+export const MOTOR_STEPS = Object.freeze([5, 15, 45, 90]);
 // Attachment motor nudges always run at this speed, in degrees per second.
 export const MOTOR_SPEED = 200;
 
@@ -110,7 +112,7 @@ export class Session {
       uploadProgress: 0,
       keys: "drive",
       stepIndex: 1, // 25 mm · 10°
-      motorStepIndex: 2,
+      motorStepIndex: 1, // 15°
       motor: "C",
       attach: NO_GEARS(), // the gears on the attachment motors right now
       jog: { moves: [], pose: [0, 0, 0], trail: [[0, 0]], busy: false, waiting: 0 },
@@ -121,7 +123,8 @@ export class Session {
       debug: null, // see "The session" in web/DESIGN.md
       errors: [],
     };
-    this._jog = { d: 0, busy: null, sent: null, queue: [], noMotor: false };
+    this._jog = { d: 0, busy: null, sent: null, queue: [], noMotor: false, stalled: false, holding: false };
+    this._tol = { ...DONE_TOLERANCE }; // the drive base's own "done" tolerance, from the hub's TOL line
   }
 
   // ---------------------------------------------------------------- events
@@ -354,7 +357,7 @@ export class Session {
     lines[i] = set.line;
     this._codeChanged();
     if (cmd) {
-      this._jogSpeed(); // the arrow keys' speed and tight landing (sent already at a pause)
+      this._jogSpeed(); // the arrow keys' speed (sent already at a pause)
       this._send(cmd, "E");
       this._say(null, `Changed: the robot ${cmd[0] === "A" ? "turns the motor" : "moves"} by the difference, so it is where the code says.`);
     } else {
@@ -673,6 +676,11 @@ export class Session {
       this._changed();
     } else if (word.startsWith("PROGRAM")) {
       // a pretend hub saying what it was sent
+    } else if (ours && word === "STALLED") {
+      this._jog.stalled = true; // the next AT is for a move that got stuck: it is where it really is
+    } else if (ours && word.startsWith("TOL ")) {
+      const [mm, deg] = word.split(/\s+/).slice(1).map(Number);
+      if (mm >= 0 && deg >= 0) this._tol = { mm, deg };
     } else if (ours && word.startsWith("No motor plugged into port")) {
       this._jog.noMotor = true; // the next AT is for a motor that isn't there
     } else if (ours && word === "CALIBRATING") {
@@ -744,6 +752,36 @@ export class Session {
     return true;
   }
 
+  // Where a drive move landed, by the rule in "Arrow-key moves land where they were
+  // asked" (web/DESIGN.md). The drive base keeps the target it was asked for (then=HOLD)
+  // and starts the next move from that target, so when the robot got there as far as the
+  // drive base can tell (done, not stalled, within its own tolerance plus a margin) the
+  // target IS where it is, for the code and for the next move. A move that got stuck, or
+  // ended far off, is where the robot really is. Returns { heading, moved, landed }:
+  // pose[2] and this._jog.d are the targets so far (heading, distance).
+  _landing(cmd, d, h, stalled) {
+    const pose = this.state.jog.pose;
+    const tol = { mm: this._tol.mm + LANDING_MARGIN.mm, deg: this._tol.deg + LANDING_MARGIN.deg };
+    const near = (a, b, t) => !stalled && Math.abs(a - b) <= t;
+    const asked = Number(cmd[1]);
+    if (cmd[0] === "F") {
+      const measured = d - this._jog.d;
+      const landed = near(measured, asked, tol.mm) && near(h, pose[2], tol.deg); // a straight keeps the heading
+      return { landed, moved: landed ? asked : measured, heading: landed ? pose[2] : h };
+    }
+    let target = null;
+    if (cmd[0] === "T") target = pose[2] + asked;
+    else if (cmd[0] === "H") {
+      // turn(n, absolute=True) goes to the n nearest the heading it had (pbio_drivebase_drive_turn)
+      target = asked;
+      while (target - pose[2] > 180) target -= 360;
+      while (target - pose[2] < -180) target += 360;
+    }
+    if (target === null) return { landed: false, moved: 0, heading: h };
+    const landed = near(h, target, tol.deg) && near(d, this._jog.d, tol.mm); // a turn on the spot keeps the distance
+    return { landed, moved: 0, heading: landed ? target : h };
+  }
+
   // The hub finished a command: note where the robot is, then send the next waiting one.
   _moved(word) {
     const jog = this.state.jog;
@@ -756,27 +794,33 @@ export class Session {
     const pose = jog.pose;
     const noMotor = this._jog.noMotor;
     this._jog.noMotor = false;
+    const stalled = this._jog.stalled;
+    this._jog.stalled = false;
     let say = null;
-    let moved = 0;
-    let heading = h;
-    if (kind === "F" || kind === "U" || (kind === "E" && sent[0] === "F")) {
-      // U = an undo, E = a changed number: the robot really moved, but the code has it already
-      moved = d - this._jog.d;
-      // Landed within the tight tolerance of what was asked: the code says what was
-      // asked (the drive base's next move starts from there too). Further off (it
-      // pushed against something): what it really did.
-      const asked = Number(sent[1]);
-      if (kind === "F" && Math.abs(moved - asked) <= NUDGE_TOLERANCE.mm) moved = asked;
-      pose[0] += moved * Math.cos(radians(h));
-      pose[1] += moved * Math.sin(radians(h));
-    }
-    if (kind === "F") {
-      jog.moves.push(["F", moved, pose.slice()]);
-      jog.trail.push([pose[0], pose[1]]);
-    } else if (kind === "T") {
-      const asked = Number(sent[1]);
-      if (Math.abs(h - pose[2] - asked) <= NUDGE_TOLERANCE.deg) heading = pose[2] + asked;
-      jog.moves.push(["T", heading, pose[2]]);
+    let heading = pose[2];
+    // U = an undo, E = a changed number: the robot really moved, but the code has it already.
+    const drove = ["F", "T", "U", "E"].includes(kind) && sent && ["F", "T", "H", "R"].includes(sent[0]);
+    if (drove && sent[0] !== "R") {
+      // (a move the hub said it couldn't do, ERR, is where the robot really is too)
+      const land = this._landing(sent, d, h, stalled || Boolean(this._dbg && this._dbg.err));
+      heading = land.heading;
+      pose[0] += land.moved * Math.cos(radians(heading));
+      pose[1] += land.moved * Math.sin(radians(heading));
+      this._jog.d = land.landed ? this._jog.d + land.moved : d;
+      this._jog.holding = true;
+      if (kind === "F") {
+        jog.moves.push(["F", land.moved, pose.slice()]);
+        jog.trail.push([pose[0], pose[1]]);
+      } else if (kind === "T") {
+        jog.moves.push(["T", heading, pose[2]]);
+      }
+      if (stalled) say = `The robot got stuck${kind === "F" || kind === "T" ? ", so the code says how far it really went" : ""}. Is something in the way?`;
+    } else if (drove || kind === "L" || kind === "X") {
+      // a curve changed, a code line, or the wheels let go: where the robot really is
+      // (_startJogging() puts it back on the code's own path for the arrow keys)
+      heading = h;
+      this._jog.d = d;
+      this._jog.holding = kind !== "X";
     } else if (kind === "A") {
       const port = sent[1];
       const gears = this.state.attach;
@@ -788,7 +832,7 @@ export class Session {
         say = `Motor ${this._portName(port)} turned ${sent[3]}°${gears[port] ? " at the arm" : ""}: that's in the code now (u takes it back).`;
       }
     }
-    this._jog.d = d;
+    // (a speed, gears, a wait, the song: the drive base holds its targets, nothing moved)
     pose[2] = heading;
     if (kind === "L") this._lineDone(noMotor);
     else if (kind === "S" && this._dbg && this._dbg.lineWaiting && !this._dbgEnding) this._sendLine(); // (ending: the line never goes)
@@ -1130,7 +1174,8 @@ export class Session {
       this._dbgEnding = null;
       this.state.debug = { kind, status: "starting", cursor: 0, current: null, jogged: 0 };
       this._dbg = { until: this._loadUntil, speed: "run", stmt: null, lineWaiting: false, err: null, jogging: null };
-      this._jog = { d: 0, busy: null, sent: null, queue: [], noMotor: false };
+      this._jog = { d: 0, busy: null, sent: null, queue: [], noMotor: false, stalled: false, holding: false };
+      this._tol = { ...DONE_TOLERANCE };
       this.state.attach = NO_GEARS(); // a fresh program has none on: the code puts its own on
       const jog = this.state.jog;
       jog.moves = [];
@@ -1331,7 +1376,12 @@ export class Session {
       const end = ends.length ? ends[ends.length - 1] : [0, 0, 0];
       const jog = this.state.jog;
       jog.moves = [];
-      jog.pose = [end[0], end[1], jog.pose[2]];
+      // The heading the code says, while the drive base still holds it as its target
+      // (it does after a code line that landed; not after the wheels were let go, nor
+      // when the robot ended far off it): the next arrow-key move starts from there.
+      const tol = this._tol.deg + LANDING_MARGIN.deg;
+      const held = this._jog.holding && Math.abs(end[2] - jog.pose[2]) <= tol;
+      jog.pose = [end[0], end[1], held ? end[2] : jog.pose[2]];
       jog.trail = [[end[0], end[1]]];
       this._dbg.jogging = { at: dbg.cursor, base: lines.slice(), breaks: this.breaks("steps"), gears: this._codeGears() };
       dbg.status = "paused"; // driving on after a run: it isn't "done" any more
@@ -1344,7 +1394,7 @@ export class Session {
   _jogSpeed() {
     if (this._dbg.speed === "jog") return;
     this._dbg.speed = "jog";
-    this._send(["S", JOG_SPEED.mm, JOG_SPEED.deg, 1]); // 1 = land tightly (NUDGE_TOLERANCE)
+    this._send(["S", JOG_SPEED.mm, JOG_SPEED.deg, 1]); // 1 = a move that gets stuck gives up and says STALLED
   }
 
   // Write the arrow-key moves made at this pause into the code, at the cursor, as

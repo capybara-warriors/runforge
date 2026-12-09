@@ -20,6 +20,13 @@ export class FakeHub extends HubBase {
     this.isFake = true;
     this._scale = delayScale;
     this._program = null; // the program "running" now: { alive, inbox, wake }
+    // How the pretend robot's drive moves land, to try the app's landing rule (tests):
+    //   short   { mm, deg }: every move stops this far short of its target and holds there,
+    //           the way a real one stops inside the drive base's tolerance (gear lash,
+    //           friction). The target stays the reference: the next move starts from it.
+    //   blocked true: a move gets stuck (a wall) after 40% of the way. With the arrow keys'
+    //           S ... 1 it says STALLED and holds where it is; the target is lost.
+    this.landing = { short: { mm: 0, deg: 0 }, blocked: false };
   }
 
   _wait(ms) {
@@ -149,8 +156,14 @@ export class FakeHub extends HubBase {
     // A move takes as long as it would on a robot (the same sum the map uses to drive
     // the robot along the line), and never no time at all.
     const took = (stmt) => Math.max(60, moveTime(stmt, { mm: speed[0], deg: speed[1] }));
-    let distance = 0;
-    let heading = 0;
+    // The drive base's targets (what it holds and starts the next move from), and how
+    // far the robot really is from them. The gyro never lands on whole degrees: each
+    // relative turn comes out 1.3% more on the gyro, and an absolute one 0.3 degrees past.
+    let target = { distance: 0, heading: 0 };
+    let off = { distance: 0, heading: 0 }; // the robot is at target + off
+    let gyro = 0; // what the gyro adds to the heading
+    let jogging = false; // S ... 1: the arrow keys drive
+    const sign = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
     const gear = { C: 1, D: 1 }; // motor turns per arm turn
     const motor = { C: 0, D: 0 }; // motor degrees
     const zero = { C: 0, D: 0 }; // the motor angle where the arm reads 0
@@ -159,6 +172,7 @@ export class FakeHub extends HubBase {
     this._say(program, "CALIBRATING");
     if (!(await this._pause(program, 1200))) return;
     this._say(program, "BAT 7900");
+    this._say(program, "TOL 13 13");
     this._say(program, "DEBUG READY");
 
     for (;;) {
@@ -172,7 +186,7 @@ export class FakeHub extends HubBase {
       let ms = 100;
       if (cmd[0] === "F") ms = took({ op: "straight", mm: n1 });
       else if (cmd[0] === "T") ms = took({ op: "turn", deg: n1 });
-      else if (cmd[0] === "H") ms = took({ op: "turn", deg: nearest(n1, heading) - heading });
+      else if (cmd[0] === "H") ms = took({ op: "turn", deg: nearest(n1, target.heading) - target.heading });
       else if (cmd[0] === "R") ms = took({ op: "arc", radius: n1, angle: n2 });
       else if (cmd[0] === "A") ms = took({ op: "motor", speed: Math.abs(n2) || 200, deg: Number(cmd[3]) || 0 });
       else if (cmd[0] === "W") ms = Math.max(0, n1);
@@ -184,19 +198,39 @@ export class FakeHub extends HubBase {
       }
       const port = cmd[1];
       const isArm = port === "C" || port === "D";
+      const { short, blocked } = this.landing;
+      const drive = (dd, dh, gyroAfter) => {
+        // a move from the targets (the drive base starts each move from them)
+        const was = { distance: target.distance + off.distance, heading: target.heading + gyro + off.heading };
+        target = { distance: target.distance + dd, heading: target.heading + dh };
+        gyro = gyroAfter;
+        if (blocked) {
+          // stuck 40% of the way: holds where it really is, which is the new target
+          const now = { distance: was.distance + 0.4 * dd, heading: was.heading + 0.4 * dh };
+          target = { distance: now.distance, heading: now.heading - gyro };
+          off = { distance: 0, heading: 0 };
+          if (jogging) this._say(program, "STALLED");
+        } else {
+          off = { distance: dd ? -sign(dd) * short.mm : off.distance, heading: dh ? -sign(dh) * short.deg : off.heading };
+        }
+      };
       if (cmd[0] === "F") {
-        distance += Number(cmd[1]) || 0;
+        drive(n1, 0, gyro);
       } else if (cmd[0] === "T") {
-        heading += (Number(cmd[1]) || 0) * 1.013; // a real gyro never lands on whole degrees
+        drive(0, n1, gyro + n1 * 0.013);
       } else if (cmd[0] === "H") {
         // turn(n, absolute=True): the shortest way round to heading n, give or take
-        heading = nearest(n1, heading) + 0.3;
+        drive(0, nearest(n1, target.heading) - target.heading, 0.3);
       } else if (cmd[0] === "R") {
         // arc(radius, angle): + radius curves right, - angle drives it backwards
-        distance += (Math.abs(n1) * n2 * Math.PI) / 180;
-        heading += (n1 > 0 ? 1 : -1) * n2;
+        drive((Math.abs(n1) * n2 * Math.PI) / 180, (n1 > 0 ? 1 : -1) * n2, gyro);
       } else if (cmd[0] === "S") {
         if (n1 > 0 && n2 > 0) speed = [n1, n2];
+        jogging = cmd[3] === "1";
+      } else if (cmd[0] === "X") {
+        // let go of the wheels: no targets any more, the robot is where it is
+        target = { distance: target.distance + off.distance, heading: target.heading + off.heading };
+        off = { distance: 0, heading: 0 };
       } else if (cmd[0] === "GG") {
         // set_gears(left, right): both motors are made again
         for (const [p, text] of [["D", cmd[1]], ["C", cmd[2]]]) {
@@ -210,8 +244,10 @@ export class FakeHub extends HubBase {
         gear[port] = ratio(gearsFromText(cmd[2] || "-"));
         zero[port] = motor[port] - 77 * gear[port];
       }
-      // (W waits and X lets go of the wheels: nothing to work out.)
+      // (W waits: nothing to work out.)
       const arm = (p) => Math.trunc((motor[p] - zero[p]) / gear[p]);
+      const distance = target.distance + off.distance;
+      const heading = target.heading + gyro + off.heading;
       this._say(program, `AT ${Math.trunc(distance)} ${pyRound2(heading)} ${arm("C")} ${arm("D")}`);
       this._say(program, `BAT ${battery}`);
       battery = Math.max(7400, battery - 1);
