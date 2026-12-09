@@ -364,7 +364,7 @@ Where the app departs from the house law on purpose:
 
 ## Deploying
 
-A push to `main` that touches `web/` runs `.github/workflows/pages.yml`: the Node tests, then the Pages deploy. If the deploy step fails with "No artifacts named github-pages were found", that is a hiccup on GitHub's side, not the build: re-run the failed job from the Actions tab.
+A push to `main` that touches `web/` runs `.github/workflows/pages.yml`: the Node tests, then the Pages deploy. The deploy step sometimes fails with "No artifacts named github-pages were found" although the upload just succeeded, so the workflow tries it a second time after 30 seconds. If both tries fail, re-run the failed job from the Actions tab.
 
 ## Arcs that barely bulge
 
