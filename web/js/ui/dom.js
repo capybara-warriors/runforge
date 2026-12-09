@@ -96,7 +96,22 @@ const ICONS = {
   speaker: "M4 9h4l5-4v14l-5-4H4zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11",
 };
 
+// Glyphs drawn on the house 16 x 16 grid at the house 1.3 line (newer ones go here).
+const GLYPHS = {
+  // Run as Steps: a path of straight lines with a sharp corner
+  pathSharp: "M2.5 13.5h4.5V3.5h6.5",
+  // Run as Smooth arcs: the same path with that corner rounded
+  pathRound: "M2.5 13.5h1.5a3 3 0 0 0 3-3V6.5a3 3 0 0 1 3-3h3.5",
+};
+
 export function icon(name, size = 24) {
+  if (GLYPHS[name]) {
+    return svg(
+      "svg",
+      { class: "icon g16", width: size, height: size, viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" },
+      svg("path", { d: GLYPHS[name], fill: "none", stroke: "currentColor", "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" }),
+    );
+  }
   return svg(
     "svg",
     { class: "icon", width: size, height: size, viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" },

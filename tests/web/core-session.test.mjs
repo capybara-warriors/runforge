@@ -440,9 +440,10 @@ describe("the arrow keys at a pause", () => {
     assert.equal(session.state.callout, "MOTOR");
     await press(session, "left");
     assert.equal(session.state.motor, "D");
-    session.setStep(4);
+    assert.equal(MOTOR_STEPS[session.state.motorStepIndex], 15, "15 degrees to begin with");
+    session.setStep(3);
     await press(session, "forward", "back", "back");
-    assert.deepEqual(hub.writes.filter((w) => w.startsWith("A ")), [`A D ${MOTOR_SPEED} ${MOTOR_STEPS[4]}`, `A D ${MOTOR_SPEED} -90`, `A D ${MOTOR_SPEED} -90`]);
+    assert.deepEqual(hub.writes.filter((w) => w.startsWith("A ")), [`A D ${MOTOR_SPEED} ${MOTOR_STEPS[3]}`, `A D ${MOTOR_SPEED} -90`, `A D ${MOTOR_SPEED} -90`]);
     assert.deepEqual(code(session), [`left_arm.run_angle(${MOTOR_SPEED}, -90)  # motor degrees`], "one line: the presses add up");
     session.setKeys("drive");
     assert.equal(session.state.stepIndex, 0, "the drive keys keep their own step");
@@ -1223,29 +1224,73 @@ describe("step sizes and landing", () => {
     assert.equal(new Session({ config: defaults() }).state.stepIndex, 1, "25 mm · 10° to begin with");
   });
 
-  test("a move that lands within the tight tolerance is written as asked; further off, as the robot really did", async () => {
+  test("a move that lands short and holds is written as asked: the drive base's target is the truth", async () => {
     const { hub, session } = await ready();
-    // the pretend robot falls 1 mm short, then (pushing on something) 6 mm short
-    const real = hub.writeLine.bind(hub);
-    let short = 1;
-    hub.writeLine = (text) => real(/^F 10$/.test(text) ? `F ${10 - short}` : text);
-    await press(session, "forward");
-    assert.deepEqual(code(session), ["robot.straight(10)"], "1 mm short is inside the landing tolerance");
-    short = 6;
-    await press(session, "forward");
-    assert.deepEqual(code(session), ["robot.straight(14)"], "6 mm short is real: 10 + 4");
-    // a 5 degree turn that the gyro reads as 5.065 (the pretend hub's gyro) is written as 5
-    session.setStep(0);
+    // like a real robot: it stops inside the drive base's own tolerance (gear lash,
+    // friction) and holds there; the next move starts from the target, not from there
+    hub.landing.short = { mm: 2, deg: 2 };
+    session.setStep(2); // 50 mm · 15°
     await press(session, "right");
-    assert.equal(code(session).at(-1), "robot.turn(5, absolute=True)");
+    assert.deepEqual(code(session), ["robot.turn(15, absolute=True)"], "13.2 measured, 15 asked: 15");
+    await press(session, "right");
+    assert.deepEqual(code(session), ["robot.turn(30, absolute=True)"], "the next turn counts from 15, not from 13");
+    await press(session, "forward");
+    assert.deepEqual(code(session), ["robot.turn(30, absolute=True)", "robot.straight(50)"], "48 measured, 50 asked: 50");
+    const [x, y, heading] = session.state.jog.pose;
+    assert.equal(heading, 30, "the map faces where the code says");
+    assert.ok(Math.abs(x - 50 * Math.cos(Math.PI / 6)) < 1e-9 && Math.abs(y - 25) < 1e-9, `the map is where the code says: ${x}, ${y}`);
+    await press(session, "back");
+    assert.deepEqual(code(session), ["robot.turn(30, absolute=True)"], "back 50 takes the 50 back exactly");
   });
 
-  test("the hub program asks for a tight landing only for the arrow keys", async () => {
+  test("a move that gets stuck is written as far as it really went", async () => {
+    const { hub, session } = await ready();
+    hub.landing.blocked = true; // it gets 40% of the way, then the hub says STALLED
+    session.setStep(3); // 100 mm · 30°
+    await press(session, "forward");
+    assert.deepEqual(code(session), ["robot.straight(40)"]);
+    assert.match(session.state.message, /got stuck/);
+    await press(session, "right");
+    assert.deepEqual(code(session), ["robot.straight(40)", "robot.turn(12, absolute=True)"], "a turn that got stuck at 12 of 30");
+    assert.equal(session.state.jog.pose[2], 12);
+    hub.landing.blocked = false;
+    await press(session, "right");
+    assert.deepEqual(code(session), ["robot.straight(40)", "robot.turn(42, absolute=True)"], "free again: from where it really is");
+  });
+
+  test("a second press goes out as soon as the first move is done: no wait in between", async () => {
+    const { hub, session } = await ready();
+    hub.landing.short = { mm: 2, deg: 2 };
+    session.setStep(1); // 25 mm
+    const at = [];
+    hub.on("line", (l) => l.startsWith("AT ") && at.push(Date.now()));
+    const sent = [];
+    const real = hub.writeLine.bind(hub);
+    hub.writeLine = (text) => (text.startsWith("F ") && sent.push(Date.now()), real(text));
+    const before = at.length;
+    session.move("forward");
+    session.move("forward"); // pressed while the first is moving: it waits its turn
+    await settled(session);
+    assert.equal(sent.length, 2);
+    assert.ok(sent[1] - at[before] < 50, `the second went ${sent[1] - at[before]} ms after the first landed`);
+    assert.deepEqual(code(session), ["robot.straight(50)"]);
+  });
+
+  test("the hub program keeps the drive base's own tolerances and gives up a stuck move", async () => {
     const { hub, session } = await ready({ lines: THREE });
-    assert.match(hub.sources[0], /target_tolerances\(speed=10, position=2\)/);
+    const source = hub.sources[0];
+    assert.doesNotMatch(source, /target_tolerances\(speed=/, "no tighter landing than the drive base's own: the motors can't reach it, they hum");
+    assert.doesNotMatch(source, /StopWatch|settle\(/, "no waiting after done()");
+    assert.match(source, /robot\.stalled\(\)/);
+    assert.match(source, /print\("TOL", robot\.distance_control\.target_tolerances\(\)\[1\]/);
     await run(session, () => session.step());
-    assert.ok(hub.writes.includes("S 150 90 1"), "a pause sets the arrow keys' speed with the tight landing");
+    assert.ok(hub.writes.includes("S 150 90 1"), "a pause sets the arrow keys' speed");
     await run(session);
-    assert.ok(hub.writes.includes("S 350 350"), "code lines run with the drive base's own landing");
+    assert.ok(hub.writes.includes("S 350 350"), "code lines run as the copied code does");
+  });
+
+  test("the tolerance the hub reports is the one used", async () => {
+    const { session } = await ready();
+    assert.deepEqual(session._tol, { mm: 13, deg: 13 });
   });
 });

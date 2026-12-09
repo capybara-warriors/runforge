@@ -28,8 +28,8 @@ export class Controls {
 
     this.stepLabel = h("span", { class: "section-label strip-label" }, "Move size");
     this.steps = h("div", { class: "segmented steps", role: "group", "aria-label": "Move size" });
-    // as many buttons as the longer list (the motor's five sizes); the drive keys use four
-    this.stepButtons = [0, 1, 2, 3, 4].map((i) =>
+    // four sizes for the drive keys and four for the motor keys, in the same buttons
+    this.stepButtons = [0, 1, 2, 3].map((i) =>
       h(
         "button",
         { type: "button", class: "seg step", "data-step": i, "data-level": i, onclick: () => a.setStep(i), title: `Move size ${i + 1} (key ${i + 1}, or [ ])` },
@@ -92,14 +92,12 @@ export class Controls {
     show(this.keysSwitch, hasArms);
     for (const b of this.keysSwitch.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.keys === (motor ? "motor" : "drive")));
 
-    // The same five buttons show mm · degrees, or motor degrees. Always mm, because that is
+    // The same four buttons show mm · degrees, or motor degrees. Always mm, because that is
     // what the code says (in inches too: a mm ruler or the sum does the rest). Each size
-    // wears its own colour, calm to hot: the drive keys' four skip the motor's middle one.
+    // wears its own colour, calm to hot, the same in both: blue, green, amber, red.
     const stepIndex = motor ? state.motorStepIndex : state.stepIndex;
     this.stepButtons.forEach((b, i) => {
-      show(b, motor ? i < MOTOR_STEPS.length : i < STEPS.length); // four drive sizes, five motor sizes
-      if (!motor && i >= STEPS.length) return;
-      b.dataset.level = motor ? i : [0, 1, 2, 4][i];
+      b.dataset.level = [0, 1, 2, 4][i];
       setText(b.querySelector(".step-mm"), motor ? `${MOTOR_STEPS[i]}°` : `${STEPS[i][0]} mm`);
       setText(b.lastChild, motor ? "" : `${STEPS[i][1]}°`);
       b.setAttribute("aria-label", motor ? `${MOTOR_STEPS[i]} degrees` : `${STEPS[i][0]} mm · ${STEPS[i][1]} degrees`);

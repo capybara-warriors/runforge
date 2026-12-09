@@ -791,7 +791,17 @@ try {
   await page.waitForSelector("#controls[data-keys=motor]");
   await bannerSays("MOTOR");
   assert.equal(await page.textContent(".banner-word"), "MOTOR KEYS");
-  assert.equal(await page.textContent("[data-step='0'] .step-mm"), "1°");
+  assert.deepEqual(await page.$$eval("#controls .step:not([hidden])", (bs) => bs.map((b) => b.querySelector(".step-mm").textContent)), ["5°", "15°", "45°", "90°"], "four motor sizes, no 1°");
+  assert.equal(await page.getAttribute("[data-step='1']", "aria-pressed"), "true", "15° to begin with");
+  assert.deepEqual(
+    await page.$$eval("#controls .step:not([hidden])", (bs) => bs.map((b) => b.dataset.level)),
+    ["0", "1", "2", "4"],
+    "the same colors as the drive sizes",
+  );
+  {
+    const hs = await page.$$eval("#controls .step:not([hidden]), #controls .keys-switch .seg", (els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    assert.ok(hs.every((x) => x === hs[0]), `one height in the motor strip: ${hs}`);
+  }
   assert.match(await page.textContent("#key-hints"), /^←↑↓→\s*pick and turn a motor/, "the four arrows are one group, labeled for the motor keys");
   await page.keyboard.press("ArrowRight"); // pick the right motor (C)
   assert.equal(await state("s.state.motor"), "C");
