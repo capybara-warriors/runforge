@@ -203,28 +203,23 @@ export class Session {
     return arcCode(mergeMotors(path), end, names);
   }
 
-  // Switch between the step code and the arcs. The two don't share line numbers, so a
-  // run can't change over in the middle: whenever the robot is not moving, a live robot
-  // away from the launch spot is finished first (it lets go, to be carried back), then
-  // the other kind is the one that runs.
+  // Switch between the step code and the arcs ("Run as"). The two don't share line
+  // numbers, and the choice is "how do I run this now?", so it is made only with the
+  // robot let go (released), on the launch spot before anything ran (start), or with no
+  // hub. Live and away from the launch spot it is refused: Finish first. Driving always
+  // writes the Steps (an arrow key in the arcs view goes back to them: _backToSteps()).
   setKind(kind) {
     const k = kind === "arc" && this.config.arcs ? "arc" : "steps";
-    if (k === this._kind() && !this._kindWanted) return true;
+    if (k === this._kind()) return true;
     const dbg = this.state.debug;
     const stage = this.stage();
     if (stage === "sending" || stage === "running" || moves(this._jog.busy) || this._jog.queue.some((q) => moves(q[0]))) {
       this._say(null, "Wait until the robot stops, then switch.");
       return false;
     }
-    if (stage === "ending") {
-      this._kindWanted = k; // it is letting go already: switch once it has
-      return true;
-    }
-    if (stage === "paused" || stage === "plotting") {
-      this._settleJogged();
-      this._kindWanted = k;
-      this._end("finish");
-      return true;
+    if (!Session.CAN_SWITCH.includes(stage)) {
+      this._say(null, stage === "ending" ? "Wait a moment: the robot is letting go." : "Press Finish first: Run as is picked with the robot let go.");
+      return false;
     }
     this._settleJogged();
     this.state.kind = k;
@@ -260,7 +255,7 @@ export class Session {
 
   // Why the code can't be changed right now, or null if it can.
   _codeLocked() {
-    if (this._kind() === "arc") return "The arcs are made from the step code: switch to Step code to change it.";
+    if (this._kind() === "arc") return "The arcs are made from the step code: to change them, change the Steps (Run as Steps, with the robot let go).";
     const dbg = this.state.debug;
     if (this._loading || (dbg && dbg.status !== "paused" && dbg.status !== "finished") || moves(this._jog.busy) || this._jog.queue.some((q) => moves(q[0]))) {
       return "Wait until the robot stops, then change the code.";
@@ -406,8 +401,17 @@ export class Session {
     return true;
   }
 
-  // Empty the program and go back to the start.
+  // Empty the program and go back to the start (Clear run). It works in every state: a
+  // robot that is moving or live is stopped (the hub program ends), a program still being
+  // sent is called off as soon as it starts, and a move the arrow keys are making is not
+  // written back into the emptied code (_settleJogged) nor followed by the ones waiting.
   startOver() {
+    this._runWaiting = null;
+    this._settleJogged();
+    if (this._jog.queue.length) {
+      this._jog.queue = [];
+      this._syncJog();
+    }
     this._program = { lines: [], breaks: { steps: [], arc: [] }, kind: this.state.kind };
     this._save();
     if (!this._end("startover") && this._connected()) this._say("READY", this._startMessage("startover"));
@@ -643,14 +647,6 @@ export class Session {
     this._dbg = null;
     this.state.jog.moves = [];
     this.state.phase = this._connected() ? "ready" : this.state.phase;
-    const switched = this._kindWanted && (why === "finish" || why === "stop") ? this._kindWanted : null;
-    this._kindWanted = null;
-    if (switched) {
-      this.state.kind = switched;
-      this._saveKind();
-      this._say("CARRY BACK", `Now running as ${switched === "arc" ? "smooth arcs" : "steps"}. ${CARRY_BACK}`);
-      return;
-    }
     this._say(why === "startover" ? "READY" : why === "finish" ? "CARRY BACK" : "STOPPED", this._startMessage(why));
   }
 
@@ -795,7 +791,7 @@ export class Session {
     this._jog.d = d;
     pose[2] = heading;
     if (kind === "L") this._lineDone(noMotor);
-    else if (kind === "S" && this._dbg && this._dbg.lineWaiting) this._sendLine();
+    else if (kind === "S" && this._dbg && this._dbg.lineWaiting && !this._dbgEnding) this._sendLine(); // (ending: the line never goes)
     else if (["F", "T", "A", "U"].includes(kind)) this._writeJogged();
     if (kind !== "L" && this._dbg && this._dbg.err) {
       // an arrow-key move the hub couldn't do: say so now, not on the next code line
@@ -1220,6 +1216,10 @@ export class Session {
   _lineDone(noMotor) {
     const dbg = this.state.debug;
     if (!dbg || !this._dbg) return;
+    if (this._dbgEnding) {
+      dbg.current = null; // the program is ending (Stop, Finish, Clear run): nothing more goes out
+      return;
+    }
     const stmt = this._dbg.stmt;
     const number = dbg.cursor + 1;
     if (stmt && stmt.op === "gears") this.state.attach = { C: this._attachment(stmt.right), D: this._attachment(stmt.left) };
@@ -1438,6 +1438,9 @@ export class Session {
   restart() {
     return this.finish();
   }
+
+  // Where "Run as" can be picked (setKind): the robot let go, or on the launch spot.
+  static CAN_SWITCH = Object.freeze(["offline", "released", "start"]);
 
   // What the drive screen is doing: see the list at the top of this file.
   stage() {

@@ -186,6 +186,9 @@ const lineMoving = () => {
 };
 // The code on screen: the step code, or the smooth arcs when arcs are on and picked.
 const kindNow = () => (session.config.arcs && session.state.kind === "arc" ? "arc" : "steps");
+// "Run as" (Steps | Smooth arcs) is on screen, and s / a work, only with the robot let go:
+// released, on the launch spot before anything ran, or with no hub (Session.CAN_SWITCH).
+const runAsShown = () => Boolean(session.config.arcs) && Session.CAN_SWITCH.includes(session.stage());
 
 async function connect() {
   const ok = await session.connect(gate);
@@ -270,11 +273,18 @@ const actions = {
     await session.finish();
     render();
   },
-  // Clear run (n): empty the code, after asking. Not while the robot is moving.
+  // Clear run (n): empty the code, after asking, at any time. A robot that is moving is
+  // stopped, and a live one lets go (the hub program ends): the confirm says so.
   async clearRun() {
     if (!session.code("steps").length) return;
-    if (session.canStop() || lineMoving()) return toast("Wait until the robot stops, then clear the run.");
-    const ok = await confirmBox({ title: "Clear this run?", text: "This empties the code. The robot's setup stays.", okLabel: "Clear run", danger: true });
+    const moving = session.canStop() || lineMoving();
+    const live = moving || Boolean(session.state.debug);
+    const text = moving
+      ? "The robot is moving. Clearing stops it now and empties the code. The robot's setup stays."
+      : live
+        ? "This ends the run: the robot lets go, and the code is emptied. The robot's setup stays."
+        : "This empties the code. The robot's setup stays.";
+    const ok = await confirmBox({ title: "Clear this run?", text, okLabel: moving ? "Stop and clear" : "Clear run", danger: true });
     if (!ok) return;
     codePanel.clearSelection();
     await session.startOver();
@@ -308,9 +318,10 @@ const actions = {
     session.pickMotor(port);
     session.addAttachment(name, gears);
   },
+  // Run as: only while its toggle is on screen (the robot let go); s and a likewise.
   setTab(kind) {
-    if (!session.config.arcs) return;
-    session.setKind(kind === "arc" ? "arc" : "steps"); // away from the start it goes back to the start by itself
+    if (!runAsShown()) return;
+    session.setKind(kind === "arc" ? "arc" : "steps");
     render();
   },
   // the code panel's lines
@@ -486,7 +497,8 @@ function robotPose(sim, d) {
 }
 
 // The toolbar for the stage the session is in (see session.stage()): only the buttons
-// that can act now are on screen, and Enter is the primary one.
+// that can act now are on screen, and Enter is the primary one. The code panel puts the
+// primary one first (Stop while a line moves) and Step second, so Step stays put.
 function toolsFor(stage, count, connected) {
   const code = count > 0;
   const run = (label, title) => ({ label, title, enabled: canGo(), primary: true });
@@ -545,17 +557,24 @@ function keyHints(stage, motorKeys) {
   }
 }
 
-// The line under the toolbar. The line number comes from the debugger, now, and only here.
-function statusText(stage, d, count) {
-  if (!gate.connected) return count ? "Connect the hub to run this code." : "";
-  if (stage === "released") return count ? "The robot is let go. Any number can change. Click a line number to stop there." : "";
+// The line under the toolbar: always one line of text, so it is kept short (the e2e checks
+// it at 1280 wide). The line number comes from the debugger, now, and only here. With Run
+// as on screen it says what that choice is.
+function statusText(stage, d, count, kind) {
+  const runAs = runAsShown() && count;
+  if (!gate.connected) return count ? (runAs ? "Connect the hub to run, as Steps or as Smooth arcs." : "Connect the hub to run this code.") : "";
+  if (stage === "released" || stage === "start") {
+    if (!count) return "";
+    if (runAs) return "Run as Steps (move by move) or Smooth arcs (one flowing drive).";
+    return stage === "released" ? "Let go. Any number can change; click a line number to stop there." : "On the launch spot. Click a line number to stop there.";
+  }
   if (!d) return "";
   if (d.status === "starting") return "Sending the code. Put the robot on the launch spot.";
   if (d.status === "running") return `Line ${(d.current ?? d.cursor) + 1} is moving.`;
-  if (stage === "plotting") return "The end. The arrow keys add moves. Change the last line and the robot moves too.";
-  if (stage === "start") return count ? "On the launch spot. Lines can change; click a line number to stop there." : "";
+  if (kind === "arc") return stage === "plotting" ? "The arcs run is done. Finish lets the robot go." : `Paused before line ${d.cursor + 1} of the arcs.`;
+  if (stage === "plotting") return "The end. The arrow keys add moves here.";
   const line = d.cursor + 1;
-  return d.jogged ? `Paused before line ${line}. Your moves are in the code.` : `Paused before line ${line}. Change the line just done and the robot moves too.`;
+  return d.jogged ? `Paused before line ${line}. Your moves are in the code.` : `Paused before line ${line}. Arrow keys drive and write code.`;
 }
 
 function render() {
@@ -608,19 +627,17 @@ function render() {
   codePanel.render({
     lines,
     kind,
-    arcs: cfg.arcs,
+    runAs: runAsShown(),
     debug: d,
     breaks: session.breaks(kind),
     editable: kind === "steps",
     moving: lineMoving(),
-    status: statusText(stage, d, lines.length),
+    status: statusText(stage, d, lines.length, kind),
     empty: connected ? "Drive with the arrow keys. Every move is written here as code." : "Connect the hub, then drive with the arrow keys. Every move is written here as code.",
     tools: toolsFor(stage, lines.length, connected),
-    canSwitch: !["sending", "running"].includes(stage),
     rules: kind === "steps" ? lines.map((_, i) => session.canChange(i)) : null,
     canCopy: lines.length > 0,
-    canClear: session.code("steps").length > 0 && !session.canStop() && !lineMoving(),
-    mark: cfg.arcs && kind === "steps" ? { enabled: connected && state.phase === "paused" && !motorKeys } : null,
+    canClear: session.code("steps").length > 0, // at any time: it asks first, and stops a moving robot
     arcWarn: kind === "arc" && steps.length > 0 && !steps.some((l) => /^#\s*spot \d+/.test(l.trim())),
     flash,
   });
@@ -778,6 +795,7 @@ installKeys({
   stop: actions.stop,
   finish: actions.finish,
   arcs: () => Boolean(session.config.arcs),
+  runAs: runAsShown,
   mark: actions.mark,
   setTab: actions.setTab,
   toggleBreak: () => codePanel.toggleBreakHere(),

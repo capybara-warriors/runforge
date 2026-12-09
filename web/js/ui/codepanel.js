@@ -19,11 +19,17 @@ const isCode = (line) => line.trim() !== "" && !line.trim().startsWith("#");
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 const UNIT_WORDS = { mm: "millimeters", deg: "degrees", ms: "milliseconds", speed: "speed" };
 
-// With arcs on in the settings, "Run as: Steps | Smooth arcs" picks how the same path is
-// run. The arcs view says what it is in one line (and warns when no spots are marked);
-// the steps view has a quiet "Mark a spot" button.
+// With arcs on in the settings, "Steps | Smooth arcs" picks how the same path is run. It
+// is on screen only with the robot let go (the one moment the choice means something:
+// "how do I run this now?"), in the row of buttons after Run and Step. The arcs view says
+// what it is in one line (and warns when no spots are marked).
 //
-// actions: { go(), step(), stop(), finish(), copy(), clearRun(), setTab(kind), mark(),
+// The head is one row in every state: the run buttons on the left, the primary one (what
+// Enter does: Run, Continue or Finish; Stop while a line moves) always first and at a
+// fixed width so Step never jumps; Clear run and Copy at the far end, always in the same
+// place. When a row is too tight the key chips go first (_fitHead()), never the words.
+//
+// actions: { go(), step(), stop(), finish(), copy(), clearRun(), setTab(kind),
 //            toggleBreak(i), numbers(i), canChange(i, what), setNumber(i, n, text),
 //            nudgeSize(unit), deleteLine(i), changed() }
 export class CodePanel {
@@ -36,17 +42,17 @@ export class CodePanel {
     this.view = null;
     this._key = "";
 
-    this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Run as" });
+    this.tabs = h("div", { class: "segmented code-tabs", role: "tablist", "aria-label": "Run as", title: "Run as: Steps (one move at a time) or Smooth arcs (the same path as one flowing drive)" });
     this.stepsTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "steps", title: "Run as Steps: one move at a time, the code you drive and change (s)", onclick: () => actions.setTab("steps") }, "Steps", h("kbd", {}, "s"));
     this.arcTab = h("button", { type: "button", role: "tab", class: "seg", "data-kind": "arc", title: "Run as Smooth arcs: the same path as one flowing drive (a)", onclick: () => actions.setTab("arc") }, "Smooth arcs", h("kbd", {}, "a"));
     this.tabs.append(this.stepsTab, this.arcTab);
-    this.runAs = h("div", { class: "run-as" }, h("span", { class: "run-as-label" }, "Run as:"), this.tabs);
+    this.runAs = h("div", { class: "run-as" }, this.tabs);
 
     const tool = (action, iconName, label, key, onclick) =>
       h(
         "button",
         { type: "button", class: `tool tool-${action}`, "data-action": action, "aria-keyshortcuts": key === "Space" ? "Space" : key, onclick },
-        icon(iconName, 20),
+        icon(iconName, 16),
         h("span", { class: "tool-label" }, label),
         h("kbd", {}, key),
       );
@@ -57,7 +63,7 @@ export class CodePanel {
     this.runBtn = h(
       "button",
       { type: "button", class: "tool tool-run", "data-action": "run", "aria-keyshortcuts": "Enter", onclick: () => actions.go() },
-      icon("play", 20),
+      icon("play", 16),
       h("span", { class: "tool-words" }, this.runLabel, this.runSub),
       h("kbd", {}, "Enter"),
     );
@@ -70,12 +76,13 @@ export class CodePanel {
     this.finishBtn = tool("finish", "restart", "Finish", "f", () => actions.finish());
     this.copyBtn = tool("copy", "copy", "Copy", "c", () => actions.copy());
     this.copyBtn.title = "Copy the code (c)";
-    this.clearBtn = h("button", { type: "button", class: "clear-btn", "data-action": "clear-run", title: "Clear run: empty the code (n)", "aria-keyshortcuts": "n", onclick: () => actions.clearRun() }, icon("trash", 18), "Clear run", h("kbd", {}, "n"));
-    this.markBtn = h("button", { type: "button", class: "mark-btn", "data-action": "mark-spot", title: "Mark a must-hit spot where the robot is now: the smooth arcs pass through it (p)", "aria-keyshortcuts": "p", onclick: () => actions.mark() }, icon("pin", 16), "Mark a spot", h("kbd", {}, "p"));
-    this.toolbar = h("div", { class: "code-toolbar", role: "toolbar", "aria-label": "Run the code" }, this.runBtn, this.stepBtn, this.finishBtn, this.stopBtn);
+    this.clearBtn = h("button", { type: "button", class: "tool clear-btn", "data-action": "clear-run", title: "Clear run: empty the code; a moving robot is stopped first (n)", "aria-keyshortcuts": "n", onclick: () => actions.clearRun() }, icon("trash", 16), h("span", { class: "tool-label" }, "Clear run"), h("kbd", {}, "n"));
+    // In the row the primary button comes first (CSS order): Run / Continue, Finish when
+    // it is what Enter does, or Stop while a line moves; then Step, then Finish at a pause.
+    this.toolbar = h("div", { class: "code-toolbar", role: "toolbar", "aria-label": "Run the code" }, this.runBtn, this.stopBtn, this.stepBtn, this.finishBtn);
 
     // The arcs view: what it is, and a warning when no spots are marked.
-    this.arcNote = h("div", { class: "code-note", "data-value": "arc-note" }, "Smooth arcs: the same path as one flowing drive. To change the path, switch to Steps (s).");
+    this.arcNote = h("div", { class: "code-note", "data-value": "arc-note" }, "Smooth arcs: the Steps' path as one flowing drive. It changes when the Steps do.");
     this.arcWarn = h(
       "div",
       { class: "code-warn", "data-value": "arc-warn", role: "note" },
@@ -83,14 +90,15 @@ export class CodePanel {
       h("span", {}, "No spots marked, so this is one curve from start to end and it cuts the corners. In Steps, press p where the robot must pass."),
     );
     this.status = h("span", { class: "code-status", "aria-live": "polite" });
-    this.statusRow = h("div", { class: "code-status-row" }, this.status, this.markBtn);
+    this.statusRow = h("div", { class: "code-status-row" }, this.status);
     this.list = h("ol", { class: "code-lines", "aria-label": "Code" });
     this.empty = h("p", { class: "code-empty" });
     this.scroll = h("div", { class: "code-scroll" }, this.list, this.empty);
+    this.head = h("div", { class: "code-head" }, h("div", { class: "code-run" }, this.toolbar, this.runAs), h("div", { class: "code-end" }, this.clearBtn, this.copyBtn));
     root.append(
-      // One row: Run / Step / Finish / Stop on the left, Clear run and Copy on the right; Run
-      // as between them when it fits, else alone on a second row (the CSS decides).
-      h("div", { class: "code-head" }, this.toolbar, this.runAs, this.clearBtn, this.copyBtn),
+      // One row: the run buttons (and Run as, when it is on screen) on the left, Clear run
+      // and Copy at the far end.
+      this.head,
       this.arcNote,
       this.arcWarn,
       this.statusRow,
@@ -294,21 +302,26 @@ export class CodePanel {
 
   // ------------------------------------------------------------ drawing
 
-  // Run as (arcs on) joins the one row of buttons when it fits there; when it doesn't, it
-  // takes a second row of its own, so Clear run and Copy keep their place at the far end.
+  // The head is one row. When the run buttons don't fit beside Clear run and Copy, their
+  // key chips go, a step at a time: Run as's (s, a), then Step's and Finish's (Space, f),
+  // then the primary button's (Enter, which also lets go of its fixed width); the glyphs
+  // only after that. (Clear run's and Copy's own chips go by the panel's width alone, in
+  // the CSS, so the two never move.)
   _fitHead() {
-    const runAs = this.runAs;
-    if (runAs.hidden) return;
     if (!this._headWatch && window.ResizeObserver) (this._headWatch = new ResizeObserver(() => this._fitHead())).observe(this.root);
-    runAs.classList.remove("own-row");
-    const top = this.toolbar.getBoundingClientRect().top;
-    const off = (el) => Math.abs(el.getBoundingClientRect().top - top) > 2;
-    if (off(runAs) || off(this.copyBtn)) runAs.classList.add("own-row");
+    const head = this.head;
+    const run = head.firstChild;
+    const end = head.lastChild;
+    const pad = parseFloat(getComputedStyle(head).paddingRight) || 0;
+    const fits = () => run.getBoundingClientRect().right <= end.getBoundingClientRect().left - 4 && end.getBoundingClientRect().right <= head.getBoundingClientRect().right - pad + 0.5;
+    let tight = 0;
+    head.dataset.tight = "0";
+    while (tight < 4 && !fits()) head.dataset.tight = String(++tight);
   }
 
-  // view: { lines, kind, arcs, debug: {cursor, current, status, jogged} | null, breaks: [i],
-  //         editable, moving, status, empty, tools, canSwitch, canCopy, canClear,
-  //         mark: null | {enabled}, arcWarn, rules: [canChange(i) result] | null,
+  // view: { lines, kind, runAs, debug: {cursor, current, status, jogged} | null, breaks: [i],
+  //         editable, moving, status, empty, tools, canCopy, canClear,
+  //         arcWarn, rules: [canChange(i) result] | null,
   //         flash: null | {lines: Set, nums: Map(i -> Set(n)), until} }
   //   tools: { run: null | {label, title, enabled, primary}, step: null | {enabled, title},
   //            finish: null | {enabled, primary}, stop: null | {enabled} }: null = not on screen
@@ -324,11 +337,9 @@ export class CodePanel {
     if (this.field && this.field.i >= n) this._close(false);
     if (this.sel !== null && this.sel >= n) this.sel = n ? n - 1 : null;
 
-    show(this.runAs, view.arcs);
+    show(this.runAs, Boolean(view.runAs));
     show(this.arcNote, view.kind === "arc");
     show(this.arcWarn, view.kind === "arc" && Boolean(view.arcWarn));
-    show(this.markBtn, Boolean(view.mark));
-    this.markBtn.disabled = !view.mark?.enabled;
     this.stepsTab.setAttribute("aria-selected", String(view.kind === "steps"));
     this.arcTab.setAttribute("aria-selected", String(view.kind === "arc"));
     this.root.dataset.status = view.debug ? view.debug.status : "start";
@@ -354,6 +365,7 @@ export class CodePanel {
       const key = t.finish.primary ? "Enter" : "f";
       this.finishBtn.disabled = !t.finish.enabled;
       this.finishBtn.classList.toggle("primary", Boolean(t.finish.enabled && t.finish.primary));
+      this.finishBtn.classList.toggle("lead", Boolean(t.finish.primary)); // first in the row
       setText(this.finishBtn.querySelector("kbd"), key);
       this.finishBtn.setAttribute("aria-keyshortcuts", key);
       this.finishBtn.title = `Finish: the robot lets go, so you can carry it back to the launch spot (${key})`;
@@ -363,13 +375,13 @@ export class CodePanel {
       this.stopBtn.disabled = !t.stop.enabled;
       this.stopBtn.classList.toggle("armed", Boolean(t.stop.enabled));
     }
-    for (const tab of [this.stepsTab, this.arcTab]) tab.disabled = !view.canSwitch && tab.getAttribute("aria-selected") !== "true";
     this.copyBtn.disabled = !view.canCopy;
     this.clearBtn.disabled = !view.canClear;
     this._fitHead();
+    // the status line is one line, there whenever there is code (so the code doesn't jump
+    // up and down between states); with no code the panel's own words say it all
     setText(this.status, view.status || "");
-    show(this.status, Boolean(view.status));
-    show(this.statusRow, Boolean(view.status) || Boolean(view.mark));
+    show(this.statusRow, Boolean(view.status));
 
     // With no program on the hub the code is drawn as at the start: cursor on line 1.
     const debug = view.debug;

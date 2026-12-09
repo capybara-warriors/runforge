@@ -764,6 +764,72 @@ describe("Stop, Back to start, Start over", () => {
     },
   );
 
+  test("Clear run while a code line moves: the robot is stopped, nothing more is sent, the code stays empty", async () => {
+    const { hub, session, storage } = await ready({ lines: THREE });
+    hub.hold();
+    session.go();
+    await until(session, (s) => s.phase === "driving");
+    assert.equal(session.canStop(), true);
+    const n = hub.writes.length;
+    session.startOver();
+    assert.deepEqual(code(session), [], "empty at once");
+    hub.release();
+    await until(session, (s) => atStart(s) && !hub.running, "the program to end");
+    await tick(30);
+    assert.deepEqual(code(session), []);
+    assert.equal(JSON.parse(storage.getItem(PROGRAM_KEY)).lines.length, 0);
+    assert.deepEqual(since(hub, n).filter((w) => /^[FTHRAWG]/.test(w)), [], "no next line went out after the clear");
+    assert.equal(session.state.callout, "READY");
+    assert.match(session.state.message, /Cleared/);
+    assert.equal(session.stage(), "released");
+    assert.equal(session.canStop(), false);
+    check(session);
+  });
+
+  test("Clear run while an arrow-key move lands: the move isn't written back, the waiting ones never go", async () => {
+    const { hub, session } = await ready();
+    await press(session, "forward", "right");
+    hub.hold();
+    session.move("forward");
+    await tick(5);
+    session.move("left"); // waits behind the first
+    session.move("back");
+    assert.equal(session.state.jog.busy, true);
+    assert.equal(session.canStop(), true);
+    const n = hub.writes.length;
+    session.startOver();
+    assert.equal(session.state.jog.waiting, 0, "the waiting moves are dropped");
+    hub.release();
+    await until(session, (s) => atStart(s) && !hub.running, "the program to end");
+    await tick(30);
+    assert.deepEqual(code(session), [], "the landing move didn't bring the old code back");
+    assert.deepEqual(since(hub, n).filter((w) => /^[FTHRA]/.test(w)), [], "the waiting moves were never sent");
+    // and the next drive starts a fresh program
+    await session.move("forward"); // gets the robot ready (that press doesn't drive)
+    await settled(session);
+    await press(session, "forward");
+    assert.deepEqual(code(session), ["robot.straight(10)"]);
+    check(session);
+  });
+
+  test("Clear run at a pause, at the end and released: the code empties and the robot lets go", async () => {
+    for (const where of ["paused", "plotting", "released"]) {
+      const { hub, session } = await ready({ lines: THREE });
+      if (where === "paused") await run(session, () => session.step());
+      if (where === "plotting") await run(session);
+      if (where === "released") {
+        await session.finish();
+        await until(session, atStart);
+      }
+      assert.equal(session.stage(), where, where);
+      session.startOver();
+      await until(session, (s) => atStart(s) && !hub.running, `${where}: the program to end`);
+      assert.deepEqual(code(session), [], where);
+      assert.equal(session.state.callout, "READY", where);
+      await session.disconnect();
+    }
+  });
+
   test("Start over empties the program and its breakpoints, saved, and goes back to the start", async () => {
     const { session, storage } = await ready({ lines: THREE, breaks: [1] });
     await run(session, () => session.step());
@@ -865,18 +931,21 @@ describe("changing the code", () => {
     assert.deepEqual(code(session), THREE);
   });
 
-  test("the arc view: made from the step code, runs and steps, nothing can change it; switching away from the start goes back to it", async () => {
+  test("the arc view: made from the step code, runs and steps, nothing can change it; it is picked with the robot let go", async () => {
     const { hub, session } = await ready({ config: { arcs: true } });
     await press(session, "forward", "forward", "right", "forward");
     session.mark("gate");
     const steps = code(session);
     const { moves, end } = movesFromLines(steps);
     assert.deepEqual(session.code("arc", INTERNAL_NAMES), arcCode(mergeMotors(moves), end, INTERNAL_NAMES));
-    // After driving (the cursor is at the end): switching goes back to the start by itself.
-    assert.equal(session.setKind("arc"), true, "after driving");
+    // After driving (the cursor is at the end, the robot live): Finish first.
+    assert.equal(session.setKind("arc"), false, "after driving");
+    assert.match(session.state.message, /Press Finish first/);
+    assert.equal(session.state.kind, "steps");
+    await session.finish();
     await until(session, atStart);
+    assert.equal(session.setKind("arc"), true, "let go");
     assert.equal(session.state.kind, "arc");
-    assert.match(session.state.message, /Now running as smooth arcs\. Carry the robot back to the launch spot/);
     assert.deepEqual(session.code(), session.code("arc"));
     assert.deepEqual(session.numbers(0), []);
     assert.equal(session.setNumber(0, 0, "5").ok, false);
@@ -992,7 +1061,7 @@ describe("Finish, carry back, Run", () => {
     await run(session, () => {});
   });
 
-  test("Run as switches from every state where the robot isn't moving; a live robot finishes first", async () => {
+  test("Run as switches only with the robot let go or on the launch spot; live away from it, it is refused and nothing ends", async () => {
     const lines = ["robot.straight(100)", "# spot 1", "robot.turn(90, absolute=True)", "robot.straight(50)"];
     // released
     let { session } = await ready({ lines, config: { arcs: true } });
@@ -1009,23 +1078,33 @@ describe("Finish, carry back, Run", () => {
     assert.equal(session.stage(), "start");
     assert.equal(session.state.kind, "arc");
     session.setKind("steps");
-    // paused part-way, at the end of a run (with real-robot timing), and plotting
+    // paused part-way, at the end of a run, and plotting: refused, the robot stays live
     for (const where of ["paused", "end", "plotting"]) {
-      ({ session } = await ready({ lines, config: { arcs: true }, hub: new TestHub() }));
+      let hub;
+      ({ session, hub } = await ready({ lines, config: { arcs: true }, hub: new TestHub() }));
       if (where === "paused") await run(session, () => session.step());
       else await run(session);
       if (where === "plotting") await press(session, "forward");
-      assert.equal(session.stage(), where === "paused" ? "paused" : "plotting", where);
-      assert.equal(session.setKind("arc"), true, where);
+      const stage = session.stage();
+      assert.equal(stage, where === "paused" ? "paused" : "plotting", where);
+      const n = hub.writes.length;
+      assert.equal(session.setKind("arc"), false, where);
+      assert.match(session.state.message, /Press Finish first/, where);
+      await tick(30);
+      assert.equal(session.stage(), stage, `${where}: nothing ended`);
+      assert.equal(hub.running, true, where);
+      assert.equal(session.state.kind, "steps", where);
+      assert.deepEqual(since(hub, n), [], `${where}: nothing was sent`);
+      // Finish, and then it switches
+      await session.finish();
       await until(session, atStart, `${where}: the robot lets go`);
+      assert.equal(session.setKind("arc"), true, where);
       assert.equal(session.state.kind, "arc", where);
-      assert.equal(session.state.callout, "CARRY BACK");
-      assert.match(session.state.message, /^Now running as smooth arcs\. Carry the robot back to the launch spot/);
       await session.disconnect();
     }
   });
 
-  test("Run as from the end of a run with the pretend hub at real-robot speed", { timeout: 20000 }, async () => {
+  test("Run as after a run with the pretend hub at real-robot speed: Finish, then it switches", { timeout: 20000 }, async () => {
     const hub = new TestHub();
     hub.delayScale = 1;
     const session = makeSession({ lines: ["robot.straight(20)", "robot.turn(10)"], config: { arcs: true } });
@@ -1033,10 +1112,26 @@ describe("Finish, carry back, Run", () => {
     await until(session, idle, "the green light", 8000);
     await session.go();
     await until(session, (s) => s.debug?.status === "finished" && idle(s), "the end of the run", 8000);
-    assert.equal(session.setKind("arc"), true, "no 'wait until the robot stops' at the end");
+    assert.equal(session.setKind("arc"), false, "live at the end: Finish first");
+    await session.finish();
     await until(session, atStart, "the robot to let go", 8000);
+    assert.equal(session.setKind("arc"), true);
     assert.equal(session.state.kind, "arc");
     await session.disconnect();
+  });
+
+  test("Run as while the robot is letting go is refused, and nothing is switched afterwards", async () => {
+    const { hub, session } = await ready({ lines: THREE, config: { arcs: true } });
+    await run(session, () => session.step());
+    const finishing = session.finish();
+    assert.equal(session.stage(), "ending");
+    assert.equal(session.setKind("arc"), false);
+    assert.match(session.state.message, /letting go/);
+    await finishing;
+    await until(session, atStart);
+    assert.equal(hub.running, false);
+    assert.equal(session.state.kind, "steps");
+    assert.equal(session.state.callout, "CARRY BACK");
   });
 
   test("Run as is refused only while the robot moves", async () => {

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const WEB = fileURLToPath(new URL("../../web/", import.meta.url));
-const LOADABLE = /\.(html|css|js|mjs|wasm|webmanifest|svg|png|jpe?g|gif|webp|ico)$/i;
+const LOADABLE = /\.(html|css|js|mjs|wasm|webmanifest|svg|png|jpe?g|gif|webp|ico|woff2)$/i;
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {

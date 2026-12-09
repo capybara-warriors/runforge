@@ -22,7 +22,7 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
    - Paused part-way, **Continue** (Enter) runs on, **Step** (Space) does one line, and **Finish** (`f`) gives up this run so you can carry the robot back.
    - At a pause, the arrow keys drive the robot, and what you drive is written into the code right there. If the robot stopped 20 mm short, tap forward twice and `straight(200)` becomes `straight(220)`. Then Continue or Step carries on with the rest.
    - Click a **number** in the code to change it: type a new one, or press up and down to change it by the move size. While the robot is live, the line it has just done is the one to change, and the robot moves by the difference (`straight(99)` to `straight(199)` drives 100 mm on), so the robot and the code always agree. Lines it hasn't reached yet can change too (nothing moves). Lines it drove before that are locked: press Finish first. Once the robot has let go, any number can change and any line can go; nothing moves, and the next run uses them.
-   - Delete a line you don't want, or add a note (`#`). **Clear run** (`n`) empties the code.
+   - Delete a line you don't want, or add a note (`#`). **Clear run** (`n`) empties the code. It works at any time and always asks first; if the robot is moving or live, it says so, and clearing stops the robot.
 5. **Copy it.** Three ways, depending on what your team already has:
    - **Just the moves**, to paste into a program you already have. The settings say what your program calls the robot and its motors.
    - **A complete program** that runs as pasted into Pybricks Code.
@@ -40,7 +40,7 @@ You need a hub running **Pybricks firmware 4.0 or newer** (install it at [code.p
 | `f` | Finish from a pause part-way: give up this run and carry the robot back |
 | `x` | stop the robot now (while a run moves it) |
 | `b` | breakpoint on the picked line |
-| `n` | clear the run (empties the code) |
+| `n` | clear the run (empties the code; asks first, and stops the robot if it is moving) |
 | `c` | copy the code |
 
 Under the move sizes, keycaps show the keys that work right now and have no button of their own (the arrows, `[` `]`, `u`, `#`, `p`): click one and it does what its key does. The position under the map and the map's scale are in inches or millimeters (inches in a US English browser, millimeters elsewhere); the code and the move sizes are always millimeters, because that is what Pybricks uses.
@@ -51,7 +51,7 @@ The code is made of `straight()`, `turn()`, `arc()`, `run_angle()`, `set_gears()
 
 **Try it without a robot:** press "Try it without a robot" on the first screen, or open [capybara-warriors.github.io/runforge/?demo](https://capybara-warriors.github.io/runforge/?demo).
 
-**Smooth arcs** are off to begin with, because most runs are straights and turns. Turn them on in the settings and you can mark must-hit spots (`p`) and get a second version of the code that swoops through them with `arc()`.
+**Smooth arcs** are off to begin with, because most runs are straights and turns. Turn them on in the settings and you can mark must-hit spots (`p`) and get a second version of the code that swoops through them with `arc()`. Which one runs is picked with **Steps | Smooth arcs** (`s` / `a`), which is on screen once the robot has let go (after Finish, or before the first run): that is the moment to choose how to run it. Driving always writes the Steps; an arrow key at the end of a Smooth arcs run goes back to the Steps and drives.
 
 The rest of this page is about the older terminal app, which does the same job from a terminal window. It is still here for teams that prefer it.
 

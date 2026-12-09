@@ -306,7 +306,7 @@ try {
   {
     const strip = await page.evaluate(() => {
       const row = document.querySelector(".strip-row").getBoundingClientRect();
-      const sizes = [...document.querySelectorAll(".step:not([hidden])")].map((b) => getComputedStyle(b).borderBottomColor);
+      const sizes = [...document.querySelectorAll(".step:not([hidden])")].map((b) => getComputedStyle(b, "::after").backgroundColor);
       const sw = document.querySelector(".keys-switch").getBoundingClientRect();
       return { sizes, oneRow: sw.top >= row.top - 1 && sw.bottom <= row.bottom + 1 };
     });
@@ -838,7 +838,7 @@ try {
   assert.doesNotMatch(await page.textContent("#app"), /start over/i, "nothing says start over any more");
   await page.keyboard.press("n");
   await page.waitForSelector("dialog[open]");
-  assert.match(await page.textContent("dialog[open]"), /Clear this run\?[\s\S]*This empties the code\./);
+  assert.match(await page.textContent("dialog[open]"), /Clear this run\?[\s\S]*(empties the code|code is emptied)/);
   await shot("25-clear-run-confirm");
   await page.click("dialog[open] .btn.danger");
   await codeIs([]);
@@ -859,11 +859,13 @@ try {
   await page.waitForSelector(".run-as:not([hidden])");
   assert.equal((await saved()).arcs, true);
   assert.equal(await state("s.config.arcs"), true);
-  assert.match(await page.textContent(".run-as"), /Run as:\s*Steps\s*s?\s*Smooth arcs/);
-  ok("Smooth arcs on, then a reload: still on; the toggle reads Run as: Steps | Smooth arcs");
+  assert.match(await page.textContent(".run-as"), /^\s*Steps\s*s?\s*Smooth arcs\s*a?\s*$/);
+  assert.match(await page.getAttribute(".code-tabs", "title"), /^Run as: Steps .* or Smooth arcs/);
+  ok("Smooth arcs on, then a reload: still on; the toggle reads Steps | Smooth arcs, titled Run as");
   await page.click("[data-action=connect]");
   await pausedAt(0);
-  assert.ok(await page.isVisible("[data-action=mark-spot]"), "Mark a spot shows in Steps with arcs on");
+  assert.ok(await page.isHidden("[data-action=mark-spot]"), "no separate Mark a spot button");
+  assert.ok(await page.isEnabled("#key-hints [data-key=p]"), "mark a spot is the p keycap in the key row, a button");
   assert.match(await page.textContent("#key-hints"), /p\s*mark a spot/);
 
   // zoom: small moves leave it alone; a move near the edge zooms out once, in a big jump
@@ -924,9 +926,9 @@ try {
   await atStart();
   await page.keyboard.press("a");
   await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
-  assert.match(await page.textContent("[data-value=arc-note]"), /the same path as one flowing drive[\s\S]*switch to Steps/);
+  assert.match(await page.textContent("[data-value=arc-note]"), /path as one flowing drive[\s\S]*when the Steps do/);
   assert.match(await page.textContent("[data-value=arc-warn]"), /No spots marked[\s\S]*cuts the corners[\s\S]*press p/);
-  assert.ok(await page.isHidden("[data-action=mark-spot]"));
+  assert.ok(await page.isHidden("#key-hints [data-key=p]"), "no p in the arcs view: spots are marked in the Steps");
   const arcLines = await state("s.code('arc')");
   assert.ok(arcLines.length >= 2 && /^robot\.arc\(/.test(arcLines[0]), arcLines.join(" / "));
   await shot("27-arcs-view");
@@ -937,7 +939,8 @@ try {
   const sentBefore = await state("s.movingSince || 0");
   await page.keyboard.press(" "); // one line: the arc
   await until("s.state.debug && s.state.debug.status === 'running' && s.state.debug.current === 0");
-  await page.waitForSelector("[data-action=clear-run]:disabled");
+  assert.ok(await page.isEnabled("[data-action=clear-run]"), "Clear run stays on while the robot moves (it asks first)");
+  assert.ok(await page.isHidden(".run-as"), "no Run as while the robot moves");
   const arc = await page.evaluate(async () => {
     const { parseLine, lineMotion } = await import("./js/core/lines.js");
     const { RUN_SPEED } = await import("./js/core/session.js");
@@ -960,7 +963,7 @@ try {
   assert.ok(Math.abs(mid[2] - angle) < 3, "facing along the arc");
   await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
   await pausedAt(1);
-  ok(`while robot.arc(radius=${arc.stmt.radius}, angle=${arc.stmt.angle}) moves, the map robot is on the arc, part-way round (${angle.toFixed(0)}°), facing along it; Clear run is off`);
+  ok(`while robot.arc(radius=${arc.stmt.radius}, angle=${arc.stmt.angle}) moves, the map robot is on the arc, part-way round (${angle.toFixed(0)}°), facing along it; Clear run stays on, Run as is hidden`);
 
   // in the middle of an arcs run the arrow keys say what to do
   await page.keyboard.press("ArrowUp");
@@ -973,7 +976,8 @@ try {
   await until("s.state.debug && s.state.debug.status === 'finished'", 60000);
   await page.keyboard.press("1");
   await page.keyboard.press("ArrowUp");
-  await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
+  await until("s.state.kind === 'steps'");
+  assert.ok(await page.isHidden(".run-as"), "the robot is live: no Run as");
   await page.waitForFunction(() => /Switched to Steps to drive/.test(document.querySelector("#toast")?.textContent || ""));
   await idle();
   await codeIs([...stepCode.slice(0, 2), stepCode[2].replace(/\d+/, (n) => String(Number(n) + 10))]);
@@ -1027,15 +1031,21 @@ try {
   ok(`while live: earlier lines are locked (a click says Press Finish), the line just done moves the robot by the difference (straight(${was}) -> straight(${was + 30}) sent F 30)`);
   await shot("30-live-edit");
 
-  // Run as from the end of a run, with the pretend hub at real-robot speed
-  await page.evaluate(() => (window.__runforge.hub._scale = 1));
+  // Run as: only once the robot is let go. Live at the end of a run it isn't on screen and
+  // a does nothing (the robot stays live); after Finish it is, and it switches.
+  assert.ok(await page.isHidden(".run-as"), "no Run as while the robot is live");
+  await page.keyboard.press("a");
+  await page.waitForTimeout(150);
+  assert.equal(await state("s.state.kind"), "steps", "a does nothing while the robot is live");
+  assert.equal(await state("s.stage()"), "plotting", "and the robot stays live");
+  await page.keyboard.press("Enter"); // Finish
+  await atStart();
+  await page.waitForSelector(".run-as:not([hidden])");
   await page.click(".code-tabs [data-kind=arc]");
-  await until("s.state.debug === null && s.state.phase === 'ready' && s.state.kind === 'arc'", 20000);
-  assert.match(await page.textContent(".banner-message"), /^Now running as smooth arcs\. Carry the robot back to the launch spot/);
-  await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
-  await page.click(".code-tabs [data-kind=steps]");
+  await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
+  await page.keyboard.press("s");
   await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
-  ok("Run as at the end of a run (real-robot timing): it finishes first, switches, and says to carry the robot back");
+  ok("Run as is hidden while the robot is live (a does nothing, nothing ends); once it is let go it shows, and a click or s switches");
 
   // released: everything can change, nothing moves
   await page.evaluate(() => (window.__runforge.hub.__sent.length = 0));
@@ -1113,6 +1123,140 @@ try {
   await until("s.stage() === 'plotting'", 60000);
   await page.keyboard.press("Enter"); // Finish
   await atStart();
+
+  // ------------------------------------------------------------ round 8: the code panel's head is steady
+  // One row of buttons in every state, at 1366 and 1280, arcs off and on; the status line is one
+  // line; Clear run and Copy never move; Run as only when released; the move sizes are the one
+  // control height. (The pretend hub at real speed for the states where a line moves.)
+  {
+    const LONG = ["robot.straight(300)", "robot.turn(90, absolute=True)", "# spot 1", "robot.straight(400)", "robot.turn(0, absolute=True)", "robot.straight(300)"];
+    const head = () =>
+      page.evaluate(() => {
+        const r = (el) => el.getBoundingClientRect();
+        const h = document.querySelector(".code-head");
+        const parts = [...h.querySelectorAll(".tool, .code-tabs")].filter((el) => el.offsetParent);
+        const st = document.querySelector(".code-status");
+        const sizes = document.querySelector(".steps");
+        const drive = document.querySelector(".keys-switch [data-keys=drive]");
+        return {
+          tops: [...new Set(parts.map((el) => Math.round(r(el).top)))],
+          inside: parts.every((el) => r(el).right <= r(h).right + 0.5),
+          overlap: parts.some((a, i) => parts.some((b, j) => i < j && r(a).left < r(b).right - 0.5 && r(b).left < r(a).right - 0.5)),
+          clearX: Math.round(r(document.querySelector("[data-action=clear-run]")).left),
+          copyX: Math.round(r(document.querySelector("[data-action=copy]")).left),
+          clearOn: !document.querySelector("[data-action=clear-run]").disabled,
+          statusLines: Math.round(r(st).height / parseFloat(getComputedStyle(st).lineHeight)),
+          status: st.textContent,
+          runAs: Boolean(document.querySelector(".run-as").offsetParent),
+          sizesH: r(sizes).height,
+          driveH: drive && drive.offsetParent ? r(drive.parentElement).height : null,
+          toolH: r(parts[0]).height,
+        };
+      });
+    const xs = {}; // width -> [clearX, copyX] of the first state seen
+    let runningSeen = 0;
+    for (const arcs of [false, true]) {
+      await page.evaluate(async ([lines, arcs]) => {
+        const r = window.__runforge;
+        const s = r.session;
+        s.setConfig({ ...s.config, arcs });
+        s._program = { lines, breaks: { steps: [], arc: [] }, kind: arcs ? "arc" : "steps" };
+        s.state.kind = arcs ? "arc" : "steps"; // with arcs on, run the Smooth arcs
+        s._save();
+        r.render();
+      }, [LONG, arcs]);
+      await until("s.stage() === 'released' && s.code('steps').length === 6");
+      if (arcs) await page.click(".code-tabs [data-kind=steps]").then(() => page.keyboard.press("a")); // (the toggle works here)
+      for (const [name, prep] of [
+        ["released", async () => {}],
+        ["running", async () => {
+          await page.evaluate(() => (window.__runforge.hub._scale = 1));
+          await page.keyboard.press("Enter");
+          await until("s.stage() === 'running'", 20000);
+        }],
+        ["paused", async () => {
+          await page.keyboard.press(" "); // pause after this line
+          await until("s.stage() === 'paused' && !s.state.jog.busy", 20000);
+        }],
+        ["end of run", async () => {
+          await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
+          await page.keyboard.press("Enter");
+          await until("s.stage() === 'plotting' && s.state.debug.status === 'finished'", 30000);
+        }],
+        ["plotting", async () => {
+          await page.keyboard.press("ArrowUp");
+          await until("s.stage() === 'plotting' && s.state.debug.status === 'paused' && !s.state.jog.busy", 20000);
+        }],
+      ]) {
+        await prep();
+        for (const [w, h] of [[1366, 768], [1280, 720]]) {
+          await page.setViewportSize({ width: w, height: h });
+          await page.waitForTimeout(120);
+          if (name === "running" && !(await state("s.stage() === 'running'"))) continue; // the line landed meanwhile
+          const m = await head();
+          if (name === "running") runningSeen += 1;
+          const where = `${name}, arcs ${arcs ? "on" : "off"}, ${w}x${h}`;
+          assert.equal(m.tops.length, 1, `${where}: the code panel's buttons are one row (${m.tops})`);
+          assert.ok(m.inside && !m.overlap, `${where}: nothing overlaps or sticks out`);
+          assert.equal(m.statusLines, 1, `${where}: the status line is one line ("${m.status}")`);
+          assert.ok(m.clearOn, `${where}: Clear run is on (there is code)`);
+          assert.equal(m.runAs, arcs && name === "released", `${where}: Run as shows only when released with arcs on`);
+          xs[w] ??= [m.clearX, m.copyX];
+          assert.deepEqual([m.clearX, m.copyX], xs[w], `${where}: Clear run and Copy are where they always are`);
+          assert.equal(m.toolH, 32, `${where}: the buttons are the one control height`);
+          assert.equal(m.sizesH, 32, `${where}: the move sizes are the one control height`);
+          if (m.driveH !== null) assert.equal(m.sizesH, m.driveH, `${where}: the move sizes are as tall as Drive | Motor`);
+        }
+        await page.setViewportSize({ width: SIZES[0][0], height: SIZES[0][1] });
+        if (name === "running") await until("s.stage() === 'running' || s.stage() === 'paused'", 20000);
+      }
+      await page.keyboard.press("Enter"); // Finish
+      await atStart();
+    }
+    assert.ok(runningSeen >= 2, `measured while a line moved (${runningSeen} times)`);
+    ok("the code panel's head is one row in every state (released, running, paused, end of run, plotting) at 1366 and 1280, arcs off and on; the status line is one line; Clear run and Copy never move; Run as only when released; the move sizes are as tall as Drive");
+
+    // a and s only while Run as is on screen
+    await page.keyboard.press("a");
+    await page.waitForSelector(".code-tabs [data-kind=arc][aria-selected=true]");
+    await page.keyboard.press("s");
+    await page.waitForSelector(".code-tabs [data-kind=steps][aria-selected=true]");
+    await page.keyboard.press("Enter"); // Run
+    await until("s.stage() === 'plotting' && !s.state.jog.busy", 30000);
+    await page.keyboard.press("a");
+    await page.waitForTimeout(150);
+    assert.equal(await state("s.state.kind"), "steps");
+    assert.equal(await state("s.stage()"), "plotting", "a didn't end the run");
+    await page.keyboard.press("Enter"); // Finish
+    await atStart();
+    ok("a and s switch Run as only while it is on screen (released); live, they do nothing");
+
+    // Clear run while the robot moves: it asks, says the robot is moving, and Stop and clear
+    // stops it and empties the code
+    await page.evaluate(() => (window.__runforge.hub._scale = 1));
+    await page.keyboard.press("Enter");
+    await until("s.stage() === 'running'", 20000);
+    await page.keyboard.press("n");
+    await page.waitForSelector("dialog[open]");
+    assert.match(await page.textContent("dialog[open]"), /Clear this run\?[\s\S]*The robot is moving[\s\S]*stops it/);
+    assert.match(await page.textContent("dialog[open] .btn.danger"), /Stop and clear/);
+    await page.screenshot({ path: join(SHOTS, "32-clear-run-while-moving.png") });
+    await page.click("dialog[open] .btn.danger");
+    await codeIs([]);
+    await atStart();
+    await until("!window.__runforge.hub.running && !s.canStop()", 10000);
+    await page.evaluate(() => (window.__runforge.hub._scale = 0.05));
+    await page.waitForSelector("[data-action=clear-run]:disabled");
+    assert.equal(await state("s.stage()"), "released");
+    ok("Clear run while the robot moves: the confirm says it is moving, Stop and clear stops the robot (the hub program ends) and empties the code; Clear run is off with no code");
+    // a little code again for what follows
+    await page.keyboard.press("ArrowUp"); // gets the robot ready
+    await until("s.stage() === 'start'", 20000);
+    await page.keyboard.press("ArrowUp");
+    await idle();
+    await page.keyboard.press("Enter"); // Finish
+    await atStart();
+  }
 
   const before = { setup: await saved(), program: await savedProgram() };
 

@@ -6,7 +6,8 @@
    Where this app departs from the law on purpose (DESIGN.md, "The look"):
    - The state band: a full-width solid status colour, so a kid reads HANDS OFF / READY /
      DRIVING / CARRY BACK from across the table. Flat, slim, square; its icon at text size.
-   - The code panel's text stays large (it is the lesson); its chrome follows the law.
+   - The code panel's text is a step larger than the UI (it is the lesson); its chrome follows the law.
+   - The "RunForge" wordmark (title bar and welcome only) is set in a display face, Russo One.
    - The welcome and the first-run setup: large type and large touch targets, because kids
      answer them from across a table. Still flat, square-cornered and in the palette.
    - The team's logo is a picture in its own round frame; the map, the dial and the robot
@@ -18,6 +19,14 @@
   font-weight: 200 800;
   font-display: swap;
   src: url(../vendor/atkinson-hyperlegible/atkinson-hyperlegible-next-latin-wght-normal.woff2) format("woff2");
+}
+/* the wordmark's face, and nothing else's: sturdy, a little industrial (SIL OFL, latin) */
+@font-face {
+  font-family: "Russo One";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(../vendor/russo-one/russo-one-latin-400-normal.woff2) format("woff2");
 }
 
 /* ---------------------------------------------------------------- tokens */
@@ -40,9 +49,10 @@
 :root {
   --font: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace;
+  --font-brand: "Russo One", var(--font);   /* the wordmark only */
   --radius: 4px;
   --fs: 16px; --fs-sm: 15px; --fs-xs: 13px; --fs-2xs: 12px;   /* a step up: read from a distance */
-  --fs-code: 17px;                                            /* the lesson: large on purpose */
+  --fs-code: 15px; --lh-code: 24px;                           /* the lesson: a step up from the UI */
   --track: .07em;
   /* the navy ramp: depth is these steps and 1px lines, never a shadow */
   --bg: #0a1428; --surface: #0e1a31; --surface-alt: #13213c; --raised: #1b2b4b; --well: #070f20;
@@ -61,6 +71,8 @@
   /* syntax: blues and whites, quieter than the text they colour */
   --tok-name: #ffffff; --tok-call: #9cc4ea; --tok-num: #ffffff; --tok-kw: #6f9fd8; --tok-kwarg: #a9c0db;
   --tok-punct: #7d92b4; --tok-comment: #7d92b4; --tok-str: #d2e2f3;
+  /* identity hues for glyphs (--gh), the Cockpit skin's validated set: muted at rest, full on hover */
+  --cat-aqua: #199e70; --cat-sky: #4fb3e8; --cat-gold: #e6c34a; --cat-red: #e66767; --cat-coral: #f0906a; --cat-violet: #9085e9;
 }
 
 /* ---------------------------------------------------------------- base */
@@ -100,7 +112,7 @@ kbd {
 }
 
 /* silkscreen: section heads, field captions, the small headings */
-.section-label, .found-so-far h3, .settings-section h3, .sim-who, .run-as-label, .ob-progress li, .strip-label .section-label {
+.section-label, .found-so-far h3, .settings-section h3, .sim-who, .ob-progress li, .strip-label .section-label {
   font-size: var(--fs-2xs); font-weight: 600; letter-spacing: var(--track); text-transform: uppercase; color: var(--muted);
 }
 
@@ -225,7 +237,7 @@ kbd {
 .logo { display: block; flex: none; border-radius: 50%; }
 .brand-logo { width: 32px; height: 32px; }
 .brand-words { display: flex; align-items: baseline; gap: 6px; margin-right: var(--s2); white-space: nowrap; }
-.wordmark { font-size: 16px; font-weight: 600; letter-spacing: .01em; color: var(--text); }
+.wordmark { font-family: var(--font-brand); font-size: 18px; font-weight: 400; letter-spacing: .01em; color: var(--text); }
 .brand-team { font-size: 16px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .brand-robot {
   min-width: 0; padding-left: var(--s3); border-left: 1px solid var(--grid-strong);
@@ -350,11 +362,13 @@ kbd {
 /* the sizes: a segmented strip; each size wears its own colour as a 3px rule under its
    numbers, and the picked one is tinted with it */
 .steps { flex: 1 1 auto; min-width: 0; }
+/* each size's colour is a short 3px rule under its numbers, inside the button: the strip keeps its
+   own border all round at the one control height, the same box as Drive | Motor beside it */
 .step {
   --c: var(--step-0);
-  flex: 1 1 auto; gap: 6px; padding: 0 var(--s1); border-bottom: 3px solid var(--c);
-  color: var(--text-2);
+  position: relative; flex: 1 1 auto; gap: 6px; padding: 0 var(--s1) 5px; color: var(--text-2);
 }
+.step::after { content: ""; position: absolute; left: var(--s2); right: var(--s2); bottom: 3px; height: 3px; background: var(--c); }
 .step[data-level="1"] { --c: var(--step-1); }
 .step[data-level="2"] { --c: var(--step-2); }
 .step[data-level="3"] { --c: var(--step-3); }
@@ -411,26 +425,53 @@ kbd {
   background: var(--well); color: var(--text);
   border: 1px solid var(--grid); border-radius: var(--radius);
 }
-/* one row: the run buttons, Run as (with arcs on), then Clear run and Copy at the far end.
-   When Run as doesn't fit beside them it takes a second row of its own. */
-.code-panel { container-type: inline-size; }
-.code-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: var(--s2); background: var(--surface); border-bottom: 1px solid var(--grid); }
-.run-as { display: flex; align-items: center; gap: var(--s2); }
-.run-as.own-row { order: 1; flex-basis: 100%; }
-.code-tabs .seg { font-size: var(--fs-sm); }
+/* the head: ONE row in every state. The run buttons on the left (the primary one first, at a fixed
+   width, so Step never moves), Run as after them when it is on screen (the robot let go), and Clear
+   run and Copy at the far end, always in the same place. When the left side is tight its key chips
+   go first (CodePanel._fitHead() sets data-tight 1..4: Run as's, then Step's and Finish's, then
+   the primary one's, which also lets go of its fixed width; the glyphs only at 4). Clear run's and
+   Copy's chips (n, c) show only in a panel wide enough for every state, so those two never move;
+   their keys are in their titles. */
+.code-panel { container-type: inline-size; --lead-w: 156px; }
+.code-head { display: flex; align-items: center; flex-wrap: nowrap; gap: var(--s2); padding: var(--s2); background: var(--surface); border-bottom: 1px solid var(--grid); }
+.code-run { display: flex; align-items: center; gap: 6px; flex: none; }
+.code-end { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.run-as { display: flex; align-items: center; order: 3; }
+.code-tabs .seg { font-size: var(--fs-sm); padding: 0 10px; }
 .code-tabs .seg kbd { margin-left: var(--s1); }
 
-.code-toolbar { display: flex; gap: var(--s1); }
+.code-toolbar { display: flex; gap: 6px; }
 .tool {
-  display: inline-flex; align-items: center; gap: 6px; height: var(--h); padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--h); padding: 0 10px;
   border: 1px solid var(--grid-strong); border-radius: var(--radius); background: var(--surface-alt);
   color: var(--text); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
   transition: background-color var(--t), border-color var(--t), color var(--t);
 }
 .tool kbd { margin-left: 2px; }
-/* the row has to hold Continue, Step, Finish, Clear run and Copy with their keys at 1280 wide:
-   the words and keys carry them, so only Run keeps its glyph */
-.code-head .tool:not(.tool-run) .icon, .clear-btn .icon { display: none; }
+/* the order in the row: the primary one (Run / Continue, Finish when Enter is Finish, Stop while
+   a line moves) first and at one width, then Step, then Finish at a pause */
+.tool-run, .tool-stop, .tool-finish.lead { order: 0; min-width: var(--lead-w); }
+.tool-step { order: 1; }
+.tool-finish:not(.lead) { order: 2; }
+/* the glyphs: 16px, from the one registry, each with its own hue (--gh): muted at rest, full while
+   the button is hovered or focused. On the accent (the primary button) a glyph takes the ink. */
+.tool-run { --gh: var(--cat-aqua); }
+.tool-step { --gh: var(--cat-sky); }
+.tool-finish { --gh: var(--cat-gold); }
+.tool-stop { --gh: var(--cat-red); }
+.clear-btn { --gh: var(--cat-coral); }
+.tool-copy { --gh: var(--cat-violet); }
+.tool .icon { color: color-mix(in srgb, var(--gh, var(--muted)) 62%, var(--muted)); transition: color var(--t); }
+.tool:is(:hover, :focus-visible):not(:disabled) .icon { color: var(--gh, var(--text)); }
+.code-head .tool-run:not(:disabled) .icon, .code-head .tool-finish.primary:not(:disabled) .icon { color: currentColor; }
+.code-head[data-tight="1"] .run-as kbd,
+.code-head[data-tight="2"] :is(.run-as, .tool-step, .tool-finish:not(.lead)) kbd,
+.code-head[data-tight="3"] .code-run kbd,
+.code-head[data-tight="4"] .code-run kbd { display: none; }
+.code-head:is([data-tight="3"], [data-tight="4"]) .tool { min-width: 0; }
+.code-head[data-tight="4"] .code-run .icon { display: none; }
+.code-end kbd { display: none; }
+@container (min-width: 760px) { .code-end kbd { display: inline-grid; } }
 .tool:hover:not(:disabled) { background: var(--raised); }
 .tool:disabled { opacity: .4; cursor: not-allowed; }
 /* the primary one (what Enter does) is the accent */
@@ -438,27 +479,14 @@ kbd {
 .tool-run:hover:not(:disabled), .tool-finish.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 86%, var(--text)); }
 .tool-words { display: inline-flex; align-items: baseline; gap: 6px; }
 .tool-sub { font-size: var(--fs-xs); font-weight: 400; }
-.tool.quiet:not(:disabled) { background: transparent; color: var(--text-2); }
-.tool.quiet:hover:not(:disabled) { color: var(--text); }
 /* Stop while something moves: crit border and ink, a 10% tint */
 .tool-stop.armed:not(:disabled) { background: color-mix(in srgb, var(--crit) 10%, var(--surface)); border-color: var(--crit); color: #ff8f88; font-weight: 600; }
 .tool-stop.armed:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 16%, var(--surface)); }
-/* Clear run: a destructive command, on the far side from Run; it asks first */
-.clear-btn {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: var(--h); padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--crit) 70%, var(--grid-strong)); border-radius: var(--radius); background: transparent;
-  color: #ff8f88; font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
-  transition: background-color var(--t);
-}
-.clear-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 10%, var(--surface)); }
-.clear-btn:disabled { opacity: .35; cursor: not-allowed; }
-.mark-btn {
-  margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: var(--s1); height: var(--h-sm); padding: 0 var(--s2);
-  border: 1px solid var(--grid-strong); border-radius: var(--radius); background: transparent;
-  color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap;
-}
-.mark-btn:hover:not(:disabled) { color: var(--text); background: var(--raised); }
-.mark-btn:disabled { opacity: .38; cursor: not-allowed; }
+/* Clear run: a destructive command, on the far side from Run, the same in every state where there
+   is code (it asks first, and stops a moving robot); off only with no code */
+.tool.clear-btn { background: transparent; border-color: color-mix(in srgb, var(--crit) 70%, var(--grid-strong)); color: #ff8f88; }
+.tool.clear-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 10%, var(--surface)); }
+.tool.clear-btn:disabled { opacity: .35; }
 
 /* message rows in the panel: a dot (or the warn glyph) and its words, a faint tint */
 .code-note { display: flex; align-items: center; gap: var(--s2); padding: var(--s1) 12px; font-size: var(--fs-sm); color: var(--text-2); background: var(--surface); border-bottom: 1px solid var(--grid); }
@@ -467,7 +495,8 @@ kbd {
 .code-warn .icon { margin-top: 2px; color: var(--warn); }
 .code-warn[hidden], .code-note[hidden] { display: none; }
 
-.code-status-row { display: flex; align-items: center; gap: var(--s1) var(--s2); min-height: var(--h); padding: 0 var(--s2) 0 12px; font-size: var(--fs-sm); color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--grid); }
+/* the status line: one line of text in every state (the messages are written short for it) */
+.code-status-row { display: flex; align-items: center; min-height: var(--h); padding: 0 var(--s2) 0 12px; font-size: var(--fs-sm); color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--grid); }
 .code-status { flex: 1 1 auto; min-width: 0; }
 .code-panel[data-status="paused"] .code-status, .code-panel[data-status="running"] .code-status { color: var(--text); }
 
@@ -476,7 +505,7 @@ kbd {
 .code-scroll { flex: 1; overflow: auto; min-height: 0; display: flex; flex-direction: column; }
 .code-lines {
   position: relative; flex: 1 0 auto; list-style: none; margin: 0; padding: var(--s1) 0;
-  font-family: var(--font-mono); font-size: var(--fs-code); line-height: 1.65;
+  font-family: var(--font-mono); font-size: var(--fs-code); line-height: var(--lh-code);
 }
 .code-lines::before { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--gutter); background: var(--surface); border-right: 1px solid var(--grid); }
 .code-scroll:has(.code-empty:not([hidden]):not(:empty)) .code-lines { flex: none; }
@@ -719,7 +748,7 @@ body.onboarding-open .app { visibility: hidden; }
 .ob-hero { display: flex; align-items: center; justify-content: center; gap: var(--s3); margin: 0; }
 .hero-logo { width: 96px; height: 96px; }
 .ob-card h1.hero-title { margin: 0; font-size: inherit; line-height: 1; }
-.wordmark.big { font-size: 18px; font-weight: 600; color: var(--text); }
+.wordmark.big { font-size: 18px; color: var(--text); }
 .ob-welcome > .ob-actions { justify-content: center; }
 .ob-welcome > .ob-actions.column { width: min(520px, 100%); align-self: center; }
 .ob-welcome > .ob-actions > .hint { text-align: center; }
@@ -894,7 +923,7 @@ body.onboarding-open .app { visibility: hidden; }
 /* the welcome: the logo and the name at a real size */
 .hero-logo { width: 152px; height: 152px; }
 .ob-hero { gap: var(--s4); }
-.wordmark.big { font-size: clamp(44px, 5vw, 64px); font-weight: 700; letter-spacing: -.01em; line-height: 1; }
+.wordmark.big { font-size: clamp(44px, 5vw, 64px); font-weight: 400; letter-spacing: 0; line-height: 1; }
 .ob-card .welcome-lines { font-size: 21px; line-height: 1.5; }
 
 /* "What moved?": big tiles, big words */
@@ -930,14 +959,14 @@ body.onboarding-open .app { visibility: hidden; }
   .step { gap: 4px; }
 }
 @media (max-width: 1200px) {
-  .tool kbd, .clear-btn kbd, .mark-btn kbd { display: none; }
+  .tool kbd { display: none; }
   .tool { padding: 0 var(--s2); }
 }
 @media (max-width: 1100px) {
   .key-hints { gap: var(--s1) var(--s2); }
   /* too narrow for a size on one line: the turn goes under the mm, and the strip grows */
   .steps { height: auto; }
-  .step { flex-direction: column; gap: 0; padding: 2px var(--s1); line-height: 1.2; }
+  .step { flex-direction: column; gap: 0; padding: 2px var(--s1) 8px; line-height: 1.2; }
   .step-sub::before { display: none; }
   .keys-switch kbd { display: none; }
   .top { padding: 0 12px; }
@@ -947,7 +976,7 @@ body.onboarding-open .app { visibility: hidden; }
   .keys-switch .seg .icon, .keys-switch kbd { display: none; }
   .keys-switch .seg { padding: 0 var(--s2); }
   .readout { font-size: var(--fs-xs); max-width: calc(100% - 128px); }
-  .code-panel { --gutter: 66px; --fs-code: 16px; }
+  .code-panel { --gutter: 66px; }
   .code-tabs kbd { display: none; }
 }
 @media (max-height: 700px) {

@@ -44,6 +44,9 @@ async function hunt({ delayScale, rounds, seed, deadline }) {
   const storage = new MemoryStorage();
   storage.setItem(PROGRAM_KEY, JSON.stringify({ lines: PROGRAM, breaks: { steps: [], arc: [] } }));
   const hub = new FakeHub({ delayScale });
+  hub.__sent = []; // every line the session wrote to the hub, to check nothing moves after Clear run
+  const write = hub.writeLine.bind(hub);
+  hub.writeLine = (text) => (hub.__sent.push(text), write(text));
   const log = [];
   const slips = [];
   const errors = [];
@@ -141,6 +144,28 @@ async function hunt({ delayScale, rounds, seed, deadline }) {
       await tick(Math.floor(rand() * 5));
       press("Up", () => session.move("forward"));
     },
+    // Clear run (round 8): at any moment, moving or not; the code must stay empty and the
+    // robot end up let go, with no move sent after the clear
+    async clearRunAtAnAwkwardMoment() {
+      const how = pick(["line", "arrow", "upload", "pause"]);
+      if (how === "line") {
+        press("Enter", () => session.go());
+        await moving();
+      } else if (how === "arrow") {
+        press("Up", () => session.move("forward"));
+        if (rand() < 0.5) press("Right", () => session.move("right"));
+      } else if (how === "upload") {
+        press("r", () => session.restart());
+        await settle();
+        press("Enter", () => session.go());
+      }
+      await tick(Math.floor(rand() * 3));
+      press("n", () => session.startOver());
+      const sentAt = hub.__sent ? hub.__sent.length : 0;
+      await waitFor(() => s.phase === "ready" && s.debug === null && !hub.running && !session.canStop(), "start after Clear run");
+      assert.deepEqual(session.code(), [], `seed ${seed}: the code stays empty after Clear run (keys: ${log.join(" | ")})`);
+      if (hub.__sent) assert.deepEqual(hub.__sent.slice(sentAt).filter((w) => /^[FTHRA] /.test(w)), [], `seed ${seed}: nothing moved after Clear run`);
+    },
     async backToStartDuringAMove() {
       press("Up", () => session.move("forward"));
       press("r", () => session.restart());
@@ -179,6 +204,6 @@ for (const [delayScale, rounds, deadline] of [
     const { slips, errors, counts } = await hunt({ delayScale, rounds: Math.round(rounds * scale), seed, deadline });
     assert.deepEqual(errors, []);
     assert.deepEqual(slips, [], "a paused message names the line the cursor is on");
-    assert.equal(Object.keys(counts).length, 10, JSON.stringify(counts));
+    assert.equal(Object.keys(counts).length, 11, JSON.stringify(counts));
   });
 }
