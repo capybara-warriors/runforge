@@ -14,6 +14,7 @@ import {
   stepsCode,
 } from "../../web/js/core/codegen.js";
 import {
+  FLAT_MM,
   STRAIGHT_MM,
   arcLeg,
   bend,
@@ -79,7 +80,7 @@ for (const [name, fn] of [["straightLeg", straightLeg], ["arcLeg", arcLeg]]) {
   const key = name === "straightLeg" ? "straight_leg" : "arc_leg";
   test(`${name} matches Python on ${PM[key].length} legs`, () => {
     for (const [pose, spot, reverse, lines, end] of PM[key]) {
-      const [gotLines, gotEnd] = fn(pose, spot, reverse);
+      const [gotLines, gotEnd] = fn(pose, spot, reverse, 0); // 0: no flat-arc rule, like the terminal app
       assert.deepEqual(gotLines, lines, `${name}(${pose}, ${spot}, ${reverse})`);
       close(gotEnd, end, `${name} end`);
     }
@@ -101,7 +102,7 @@ test(`mergeMotors, stepsCode and arcCode match Python on ${CG.cases.length} path
     const merged = mergeMotors(c.moves);
     assert.deepEqual(merged, c.merged ?? c.moves, `${c.name}: merged`);
     assert.deepEqual(stepsCode(c.moves), c.steps, `${c.name}: steps`);
-    assert.deepEqual(arcCode(merged, c.pose), c.arc, `${c.name}: arc`);
+    assert.deepEqual(arcCode(merged, c.pose, INTERNAL_NAMES, { flatMm: 0 }), c.arc, `${c.name}: arc`); // the terminal app has no flat-arc rule
     assert.deepEqual(stepsCode(c.moves, INTERNAL_NAMES), c.steps);
   }
 });
@@ -152,7 +153,7 @@ test("renamed code is the same code with other names", () => {
         .replace(/^left_arm\./, "bot.left.")
         .replace(/^set_gears\(/, "bot.gears(");
     assert.deepEqual(stepsCode(c.moves, names), c.steps.map(rename), c.name);
-    assert.deepEqual(arcCode(mergeMotors(c.moves), c.pose, names), c.arc.map(rename), c.name);
+    assert.deepEqual(arcCode(mergeMotors(c.moves), c.pose, names, { flatMm: 0 }), c.arc.map(rename), c.name);
   }
 });
 
@@ -173,4 +174,25 @@ test("hypot matches Python's math.hypot where Math.hypot does not", async () => 
   assert.equal(hypot(3, 4), 5);
   assert.equal(hypot(0, 0), 0);
   assert.equal(hypot(-7, 0), 7);
+});
+
+test("an arc that barely bulges is written as a straight line", () => {
+  // Plotted with no spots marked: a zigzag that ends almost dead ahead. The one arc to
+  // the end would be arc(radius=-11892, angle=4): a 7 mm bulge over 830 mm.
+  const steps = [
+    "robot.straight(150)", "robot.turn(13, absolute=True)", "robot.straight(100)", "robot.turn(-14, absolute=True)",
+    "robot.straight(200)", "robot.turn(14, absolute=True)", "robot.straight(200)", "robot.turn(-14, absolute=True)", "robot.straight(200)",
+  ];
+  const sim = simulate(steps);
+  const end = [...sim.path[sim.path.length - 1], sim.heading];
+  const [x, y] = end;
+  assert.deepEqual(arcLeg([0, 0, 0], end, false, 0)[0], ["robot.arc(radius=-11892, angle=4)"]); // what it used to say
+  const [lines, pose] = arcLeg([0, 0, 0], end, false);
+  assert.deepEqual(lines, ["robot.turn(-2, absolute=True)", "robot.straight(830)"]);
+  assert.ok(Math.hypot(pose[0] - x, pose[1] - y) < 5, "it still ends on the spot");
+  // A real curve keeps its arc: 300 mm away, 30 degrees off the nose.
+  const far = [300 * Math.cos(Math.PI / 6), 300 * Math.sin(Math.PI / 6), 60];
+  assert.match(arcLeg([0, 0, 0], far, false)[0][0], /^robot\.arc\(radius=300, angle=60\)$/);
+  // The bulge that decides it: (chord / 2) x tan(sweep / 4).
+  assert.equal(FLAT_MM, 15);
 });

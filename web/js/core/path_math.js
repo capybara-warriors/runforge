@@ -98,6 +98,9 @@ export function normalize(angle) {
   return angle;
 }
 
+// An arc that bulges less than this off its chord is written as a straight line.
+export const FLAT_MM = 15;
+
 // How far the jog strayed from the straight line through start and end, in mm: the
 // biggest distance of any point from that line. Turning in place and then driving
 // straight scores ~0, and so does overshooting the spot and backing up to it; a swerve
@@ -168,7 +171,9 @@ function arcEnd(x, y, h, radius, angle) {
 // reverse=true backs up to the spot on the same circle, tail first: alpha is measured
 // off the tail, and arc() with a negative angle drives backwards. Without it, a spot
 // behind the robot means spinning round to face it, driving forwards, and spinning back.
-export function arcLeg(pose, spot, reverse = false) {
+// flatMm: an arc bulging less than this is a straight (0 = always the arc, as the
+// terminal app does; the tests that compare with it use that).
+export function arcLeg(pose, spot, reverse = false, flatMm = FLAT_MM) {
   const [x, y] = pose;
   let h = pose[2];
   const lines = [];
@@ -181,9 +186,12 @@ export function arcLeg(pose, spot, reverse = false) {
     [alpha, dist] = aim([x, y, h], spot, reverse); // what rounding left: under half a degree
   }
   const sweep = pyRound(2 * Math.abs(alpha));
-  if (sweep < 2) {
+  // How far the arc would bulge off the straight line to the spot, in mm.
+  const bulge = (dist / 2) * Math.tan(toRadians(sweep / 4));
+  if (sweep < 2 || bulge < flatMm) {
     // Nearly straight ahead (or behind): a 1-degree arc on a 400 mm chord would need a
-    // 23 m radius, so aim and drive straight instead.
+    // 23 m radius, and a 4-degree one on 830 mm a 12 m radius for a 7 mm bulge. That is a
+    // straight line with extra numbers, so aim and drive straight instead.
     const [more, end] = straightLeg([x, y, h], spot, reverse);
     return [lines.concat(more), end];
   }

@@ -185,7 +185,7 @@ function renameRobot(lines, names) {
 // nothing had driven yet on that leg.
 //
 // moves should already have gone through mergeMotors(), as the app does.
-export function arcCode(moves, end, names = INTERNAL_NAMES) {
+export function arcCode(moves, end, names = INTERNAL_NAMES, { flatMm } = {}) {
   let pose = [0.0, 0.0, 0.0];
   const lines = [];
   let after = [];
@@ -209,7 +209,7 @@ export function arcCode(moves, end, names = INTERNAL_NAMES) {
       const target = move[0] === "M" ? move[3] : move[1];
       const straight = bend(trail, start, target) <= STRAIGHT_MM;
       let leg;
-      [leg, pose] = (straight ? straightLeg : arcLeg)(pose, target, net < 0);
+      [leg, pose] = straight ? straightLeg(pose, target, net < 0) : arcLeg(pose, target, net < 0, flatMm);
       let turn = [];
       if (move[0] !== "P") [turn, pose] = face(pose, target[2]);
       lines.push(...renameRobot(leg, names), ...renameRobot(turn, names), ...after);

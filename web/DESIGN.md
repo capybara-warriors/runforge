@@ -354,3 +354,7 @@ Where the app departs from the house law on purpose:
 ## Deploying
 
 A push to `main` that touches `web/` runs `.github/workflows/pages.yml`: the Node tests, then the Pages deploy. If the deploy step fails with "No artifacts named github-pages were found", that is a hiccup on GitHub's side, not the build: re-run the failed job from the Actions tab.
+
+## Arcs that barely bulge
+
+`arcLeg()` writes a leg as a straight line (aim, then drive) when the arc would bulge less than `FLAT_MM` (15 mm) off the line to the spot: bulge = (distance / 2) x tan(sweep / 4). Without it, a path that ends almost dead ahead came out as `arc(radius=-11892, angle=4)`: correct arithmetic, useless code. The terminal app has no such rule, so the tests that compare with its output pass `flatMm = 0`.
